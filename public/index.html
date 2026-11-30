@@ -577,7 +577,7 @@ function admMois(){
   const T=L.reduce((t,l)=>{COL.forEach(x=>t.n[x.k]+=l.n[x.k]);t.mt+=l.montant;t.p+=l.paye;return t;},{n:Object.fromEntries(COL.map(x=>[x.k,0])),mt:0,p:0});
   $("#adm").innerHTML=`<div class="panel">
     <div class="row no-print" style="margin-bottom:12px"><select id="mois" style="width:auto">${moisDisponibles().map(k=>`<option value="${k}" ${k===adminMois?"selected":""}>${monthLabel(k)}</option>`).join("")}</select>
-      <span class="spacer"></span><button class="small" id="mail">✉️ Envoyer par mail</button><button class="small" id="csv">Exporter CSV</button><button class="small primary" id="print">Imprimer</button></div>
+      <span class="spacer"></span><button class="small" id="mail">✉️ Envoyer par mail</button><button class="small" id="rel">✉️ Relevés aux membres</button><button class="small" id="csv">Exporter CSV</button><button class="small primary" id="print">Imprimer</button></div>
     <h2>Récapitulatif — ${monthLabel(adminMois)}</h2>
     <table><thead><tr><th>Membre</th>${COL.map(x=>`<th class="num">${esc(x.nom)}</th>`).join("")}<th class="num">Montant du mois</th><th class="num">Payé ce mois</th><th class="num">Solde actuel</th></tr></thead><tbody>
     ${L.map(l=>`<tr><td>${esc(l.m.nom)}</td>${COL.map(x=>`<td class="num">${l.n[x.k]}</td>`).join("")}<td class="num">${euro(l.montant)}</td><td class="num">${euro(l.paye)}</td><td class="num"><b>${l.solde<0?"Crédit "+euro(-l.solde):euro(l.solde)}</b></td></tr>`).join("")}
@@ -585,6 +585,10 @@ function admMois(){
     </tbody></table><p class="hint">Édité le ${new Date().toLocaleString("fr-FR")}</p></div>`;
   $("#mois").onchange=e=>{adminMois=e.target.value;admMois();};
   $("#print").onclick=()=>window.print();
+  $("#rel").onclick=()=>{ const n=db.membres.filter(m=>m.actif&&m.aEmail).length;
+    if(!n){ toast("Aucun membre n'a d'adresse e-mail (onglet Membres)"); return; }
+    confirmBox(`Envoyer à ${n} membre${n>1?"s":""} son relevé de ${monthLabel(adminMois)} ?`,()=>action(async()=>{
+      const d=await api("envoyerReleves",{mois:adminMois}); toast("✉️ "+d.envoyes+" relevé(s) envoyé(s)"+(d.echecs.length?" — échec : "+d.echecs.join(", "):"")); })); };
   $("#mail").onclick=()=>{
     const em=(db.reglages&&db.reglages.emails)||[];
     if(!em.length){ toast("Ajoute d'abord une adresse dans Réglages > Envoi par e-mail"); return; }
@@ -604,15 +608,24 @@ function download(name, content, type){
   document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);
 }
 
+function apercuReleve(id){
+  action(async()=>{ const r=await api("apercuReleve",{membreId:id});
+    modal(`<h3>${esc(r.sujet)}</h3><pre style="white-space:pre-wrap;font:14px/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--bg);padding:12px;border-radius:10px;max-height:55vh;overflow:auto">${esc(r.texte)}</pre>
+      <div class="row" style="margin-top:12px"><button class="small" data-env>✉️ Lui envoyer maintenant</button><span class="spacer"></span><button class="primary" data-n>Fermer</button></div>`,
+      (el,close)=>{ el.querySelector("[data-n]").onclick=close;
+        el.querySelector("[data-env]").onclick=()=>{ close(); action(async()=>{ const d=await api("envoyerReleves",{membreId:id}); toast(d.envoyes?"✉️ Relevé envoyé":"Échec de l'envoi"); }); }; });
+  });
+}
 function admMembres(){
   const ms=db.membres.slice().sort((a,b)=>(b.actif-a.actif)||a.nom.localeCompare(b.nom,"fr"));
   $("#adm").innerHTML=`<div class="panel"><h2>Ajouter un membre</h2>
     <form id="fa" class="row"><input id="nn" placeholder="Nom" style="flex:1;min-width:200px"><button class="primary">Ajouter</button></form></div>
     <div class="panel"><h2>Membres</h2><table><tbody>${ms.map(m=>`<tr>
-      <td><span class="mrow">${avatar(m,"sm")}<span>${esc(m.nom)}</span></span> ${m.gestionnaire?'<span class="pill pay">Gestionnaire</span>':''} ${m.actif?'':'<span class="hint">(désactivé)</span>'}</td>
+      <td><span class="mrow">${avatar(m,"sm")}<span>${esc(m.nom)}<br><span class="hint" data-mail-of="${m.id}">${m.aEmail?"…":"pas d'e-mail"}</span></span></span> ${m.gestionnaire?'<span class="pill pay">Gestionnaire</span>':''} ${m.actif?'':'<span class="hint">(désactivé)</span>'}</td>
       <td class="num"><div class="row" style="justify-content:flex-end">
         <button class="small" data-img="${m.id}">🖼 Changer l'image</button>
         ${m.avatar?`<button class="small" data-noimg="${m.id}">Retirer l'image</button>`:""}
+        <button class="small" data-mail="${m.id}">✉️ E-mail</button>
         <button class="small" data-ren="${m.id}">Renommer</button>
         <button class="small" data-gest="${m.id}">${m.gestionnaire?"Retirer gestionnaire":"Rendre gestionnaire"}</button>
         <button class="small ${m.actif?"danger":""}" data-act="${m.id}">${m.actif?"Désactiver":"Réactiver"}</button>
@@ -630,6 +643,15 @@ function admMembres(){
     modal(`<h3>Renommer</h3><input id="rn" value="${esc(m.nom)}"><div class="row" style="margin-top:14px"><span class="spacer"></span><button data-n>Annuler</button><button class="primary" data-y>Enregistrer</button></div>`,
       (el,close)=>{el.querySelector("[data-n]").onclick=close;el.querySelector("[data-y]").onclick=()=>{const v=el.querySelector("#rn").value.trim();close();if(v)adminAction("renommer",{membreId:m.id,nom:v});};});});
   A.querySelectorAll("[data-img]").forEach(b=>b.onclick=()=>{ cible=b.dataset.img; $("#imgIn").click(); });
+  let emails={};
+  api("emailsMembres").then(d=>{ emails=d.emails||{}; A.querySelectorAll("[data-mail-of]").forEach(el=>{ el.textContent=emails[el.dataset.mailOf]||"pas d'e-mail"; }); }).catch(()=>{});
+  A.querySelectorAll("[data-mail]").forEach(b=>b.onclick=()=>{const m=membre(b.dataset.mail);
+    modal(`<h3>E-mail de ${esc(m.nom)}</h3><p class="hint">Adresse pro qui recevra le relevé personnel le 1er de chaque mois. Laisser vide pour ne rien envoyer.</p>
+      <input id="me" type="email" value="${esc(emails[m.id]||"")}" placeholder="prenom.nom@exemple.fr">
+      <div class="row" style="margin-top:14px">${emails[m.id]?'<button class="small" data-test>Voir le relevé du mois dernier</button>':""}<span class="spacer"></span><button data-n>Annuler</button><button class="primary" data-y>Enregistrer</button></div>`,
+      (el,close)=>{el.querySelector("[data-n]").onclick=close;
+        if(el.querySelector("[data-test]")) el.querySelector("[data-test]").onclick=()=>{close(); apercuReleve(m.id);};
+        el.querySelector("[data-y]").onclick=()=>{const v=el.querySelector("#me").value.trim();close();adminAction("emailMembre",{membreId:m.id,email:v},v?"E-mail de "+m.nom+" enregistré":"E-mail de "+m.nom+" retiré");};});});
   A.querySelectorAll("[data-noimg]").forEach(b=>b.onclick=()=>confirmBox(`Retirer l'image de ${esc(membre(b.dataset.noimg).nom)} ?`,()=>adminAction("retirerAvatar",{membreId:b.dataset.noimg},"Image retirée")));
   A.querySelectorAll("[data-gest]").forEach(b=>b.onclick=()=>adminAction("basculerGestionnaire",{membreId:b.dataset.gest}));
   A.querySelectorAll("[data-act]").forEach(b=>b.onclick=()=>{const m=membre(b.dataset.act);
@@ -652,6 +674,7 @@ function admReglages(){
     <div class="panel"><h2>Envoi par e-mail</h2>
     <label for="em">Adresses qui reçoivent le récapitulatif (séparées par des virgules)</label><input id="em" type="email" multiple value="${esc((rg.emails||[]).join(", "))}" placeholder="prenom.nom@exemple.fr">
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);margin-top:12px"><input type="checkbox" id="ea" style="width:auto" ${rg.envoiAuto?"checked":""}> Envoyer automatiquement le récapitulatif du mois écoulé, le 1er de chaque mois</label>
+    <label style="display:flex;gap:10px;align-items:center;color:var(--ink);margin-top:8px"><input type="checkbox" id="em2" style="width:auto" ${rg.envoiMembres!==false?"checked":""}> Envoyer aussi à chaque membre son relevé personnel le 1er du mois (adresses dans l'onglet Membres)</label>
     <p class="hint hidden" id="emNon">⚠️ L'envoi n'est pas encore activé sur le serveur : il manque le compte d'envoi dans Netlify (voir LISEZMOI).</p>
     <div style="margin-top:12px"><button class="primary" id="sem">Enregistrer</button></div></div>
     <div class="panel"><h2>Mot de passe gestionnaire</h2>
@@ -682,7 +705,7 @@ function admReglages(){
   $("#fp").onsubmit=e=>{e.preventDefault();const nom=$("#pn").value.trim(), prix=lirePrix($("#pp").value);
     if(!nom) return toast("Donne un nom à l'article"); if(!(prix>=0)) return toast("Indique le prix");
     adminAction("ajouterProduit",{nom,emoji:$("#pe").value,prix},nom+" ajouté");};
-  $("#sem").onclick=()=>adminAction("reglagesEmail",{emails:$("#em").value,envoiAuto:$("#ea").checked},"Réglages e-mail enregistrés");
+  $("#sem").onclick=()=>adminAction("reglagesEmail",{emails:$("#em").value,envoiAuto:$("#ea").checked,envoiMembres:$("#em2").checked},"Réglages e-mail enregistrés");
   api("info").then(d=>{ if(!d.emailPret && $("#emNon")) $("#emNon").classList.remove("hidden"); }).catch(()=>{});
   $("#smdp").onclick=()=>{const a=$("#np1").value,b=$("#np2").value;
     if(a.length<4)return toast("4 caractères minimum");if(a!==b)return toast("Les deux mots de passe diffèrent");

@@ -85,3 +85,7 @@ Gestionnaire > Paiements > « 💳 Ajouter du crédit » : le montant rembourse 
 
 - Chaque lundi vers 4 h, une sauvegarde complète est faite (fonction `netlify/functions/sauvegarde-hebdo.mjs`). Les 8 dernières sont gardées et apparaissent dans Gestionnaire > Réglages > Sauvegarde, avec « Télécharger » et « Restaurer ».
 - Dans l'espace Gestionnaire, un bandeau affiche la dernière action (paiement, crédit, article, membre, restauration…) avec « ↩ Annuler la dernière action ». Les consommations ajoutées entre-temps par les membres sont conservées.
+
+## Relevé personnel par e-mail
+
+Gestionnaire > Membres > « ✉️ E-mail » : saisir l'adresse pro de chaque membre (visible seulement par le gestionnaire). Le 1er de chaque mois vers 8 h, chaque membre qui a une adresse reçoit en texte simple le détail de ses consommations du mois écoulé, ses paiements et crédits, et son solde. Réglage on/off dans Réglages > Envoi par e-mail ; bouton « ✉️ Relevés aux membres » dans le Récap mensuel pour un envoi manuel ; aperçu et envoi individuel depuis la fenêtre « ✉️ E-mail » d'un membre.

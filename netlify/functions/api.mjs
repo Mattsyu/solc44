@@ -3,7 +3,7 @@
 // Toutes les routes sont sous /api/*.
 import { getStore } from "@netlify/blobs";
 import crypto from "node:crypto";
-import { migrer, envoyerRecap, emailPret, moisDe } from "../lib/recap.mjs";
+import { migrer, envoyerRecap, envoyerReleves, construireReleve, emailPret, moisDe, moisPrecedent } from "../lib/recap.mjs";
 
 /* ===== Valeurs de départ (utilisées seulement au tout premier lancement) ===== */
 const DEPART = {
@@ -135,6 +135,11 @@ async function modifier(s, fn) {
   throw new HttpError(409, "Trop de modifications simultanées, réessayez.");
 }
 
+// Les adresses e-mail ne sont envoyées qu'au gestionnaire connecté (route emailsMembres).
+function publique(data) {
+  return { ...data, membres: data.membres.map(({ email, ...m }) => ({ ...m, aEmail: !!email })) };
+}
+
 function trouverMembre(data, id) {
   const m = data.membres.find((x) => x.id === id);
   if (!m) throw new HttpError(404, "Membre introuvable.");
@@ -172,7 +177,7 @@ function prixValide(v) {
 const CLES_OP = {
   paiement: ["paiements"], confirmerSignalement: ["paiements", "signalements"], refuserSignalement: ["signalements"],
   annulerPaiement: ["paiements"], ajouterMembre: ["membres"], renommer: ["membres"], basculerGestionnaire: ["membres"],
-  basculerActif: ["membres"], prix: ["produits", "prix"], ajouterProduit: ["produits", "prix"], modifierProduit: ["produits", "prix"],
+  basculerActif: ["membres"], emailMembre: ["membres"], prix: ["produits", "prix"], ajouterProduit: ["produits", "prix"], modifierProduit: ["produits", "prix"],
   basculerProduit: ["produits", "prix"], deplacerProduit: ["produits", "prix"], reglagesEmail: ["reglages"],
   restaurer: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages"],
   restaurerSauvegarde: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages"],
@@ -272,12 +277,20 @@ const OPS_ADMIN = {
   reglagesEmail(d, b) {
     d.reglages.emails = emailsValides(b.emails);
     d.reglages.envoiAuto = !!b.envoiAuto;
+    if (b.envoiMembres !== undefined) d.reglages.envoiMembres = !!b.envoiMembres;
+  },
+  emailMembre(d, b) {
+    const m = trouverMembre(d, b.membreId);
+    const liste = emailsValides(b.email);
+    if (liste.length > 1) throw new HttpError(400, "Une seule adresse par membre.");
+    if (liste.length) m.email = liste[0]; else delete m.email;
   },
   restaurer(d, b) {
     const x = b.donnees;
     if (!x || !Array.isArray(x.membres) || !Array.isArray(x.consos) || !Array.isArray(x.paiements) || !x.prix)
       throw new HttpError(400, "Sauvegarde invalide.");
-    d.membres = x.membres;
+    const emails = new Map(d.membres.filter((m) => m.email).map((m) => [m.id, m.email]));
+    d.membres = x.membres.map(({ aEmail, ...m }) => (m.email || !emails.has(m.id) ? m : { ...m, email: emails.get(m.id) }));
     d.consos = x.consos;
     d.paiements = x.paiements;
     d.prix = x.prix;
@@ -316,7 +329,7 @@ export default async (req) => {
     // État complet (lecture libre sur la tablette).
     if (route === "etat" && req.method === "GET") {
       const { data } = await lireDonnees(s);
-      return json(data);
+      return json(publique(data));
     }
 
     // Un membre ajoute un café, une eau ou un soft. Prix et heure fixés par le serveur.
@@ -331,7 +344,7 @@ export default async (req) => {
         d.consos.push(c);
         return c;
       });
-      return json({ etat: data, conso: resultat });
+      return json({ etat: publique(data), conso: resultat });
     }
 
     // Un membre annule son dernier ajout (10 minutes max).
@@ -342,7 +355,7 @@ export default async (req) => {
         if (Date.now() - c.ts > DELAI_ANNULATION_MS) throw new HttpError(400, "Trop tard pour annuler.");
         d.consos = d.consos.filter((x) => x.id !== c.id);
       });
-      return json({ etat: data });
+      return json({ etat: publique(data) });
     }
 
     // Un membre signale qu'il a payé : le gestionnaire devra confirmer.
@@ -354,7 +367,7 @@ export default async (req) => {
         d.signalements = d.signalements.filter((x) => x.membreId !== m.id); // un seul signalement en attente par membre
         d.signalements.push({ id: uid(), membreId: m.id, montant, ts: Date.now() });
       });
-      return json({ etat: data });
+      return json({ etat: publique(data) });
     }
 
     // Un membre annule son propre signalement tant qu'il n'est pas confirmé.
@@ -362,7 +375,7 @@ export default async (req) => {
       const { data } = await modifier(s, (d) => {
         d.signalements = d.signalements.filter((x) => !(x.membreId === body.membreId && x.id === body.signalementId));
       });
-      return json({ etat: data });
+      return json({ etat: publique(data) });
     }
 
     const auth = await lireAuth(s);
@@ -415,6 +428,28 @@ export default async (req) => {
       }
     }
 
+    if (route === "emailsMembres" && req.method === "GET") {
+      const { data } = await lireDonnees(s);
+      return json({ emails: Object.fromEntries(data.membres.filter((m) => m.email).map((m) => [m.id, m.email])) });
+    }
+    if (route === "envoyerReleves" && req.method === "POST") {
+      const mk = /^\d{4}-\d{2}$/.test(String(body.mois)) ? body.mois : moisPrecedent();
+      const { data } = await lireDonnees(s);
+      if (!emailPret()) throw new HttpError(400, "L'envoi d'e-mails n'est pas encore configuré sur Netlify (voir LISEZMOI).");
+      if (body.membreId) {
+        const m = trouverMembre(data, body.membreId);
+        if (!m.email) throw new HttpError(400, "Pas d'adresse e-mail pour " + m.nom + ".");
+        const tmp = { ...data, membres: [m] };
+        return json(await envoyerReleves(tmp, mk));
+      }
+      return json(await envoyerReleves(data, mk));
+    }
+    if (route === "apercuReleve" && req.method === "POST") {
+      const { data } = await lireDonnees(s);
+      const mk = /^\d{4}-\d{2}$/.test(String(body.mois)) ? body.mois : moisPrecedent();
+      return json(construireReleve(data, trouverMembre(data, body.membreId), mk));
+    }
+
     if (route === "admin" && req.method === "POST") {
       const op = OPS_ADMIN[body.op];
       if (!op) throw new HttpError(400, "Opération inconnue.");
@@ -445,7 +480,7 @@ export default async (req) => {
         } else delete d.derniereAction;
       });
       if (trace) await s.setJSON("annuler", { ...trace, ts: data.derniereAction.ts });
-      return json({ etat: data });
+      return json({ etat: publique(data) });
     }
 
     if (route === "annulerDerniere" && req.method === "POST") {
@@ -457,7 +492,7 @@ export default async (req) => {
         delete d.derniereAction;
       });
       await s.delete("annuler");
-      return json({ etat: data });
+      return json({ etat: publique(data) });
     }
 
     // Sauvegardes automatiques (une par semaine, les 8 dernières sont gardées).
