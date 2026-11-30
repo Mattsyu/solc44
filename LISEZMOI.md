@@ -45,3 +45,11 @@ Sur son écran, un membre qui doit de l'argent peut appuyer sur « J'ai payé »
 
 ## Images des membres
 *Gestionnaire* > *Membres* > « 🖼 Changer l'image » : choisis une photo sur l'appareil, elle est recadrée en carré et enregistrée sur Netlify. Sans image, la tuile affiche les initiales.
+
+## Afficher la popotte en plein écran sur la tablette
+
+1. Ouvrir le site dans Chrome sur la tablette.
+2. Menu ⋮ > « Ajouter à l'écran d'accueil » (ou « Installer l'application »).
+3. Lancer la popotte depuis la nouvelle icône : elle s'ouvre en plein écran, sans barre d'adresse.
+
+Sans installation, le bouton ⛶ en haut à droite passe aussi la page en plein écran (jusqu'au prochain rechargement).

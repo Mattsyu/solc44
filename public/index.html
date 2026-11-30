@@ -3,7 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<meta name="theme-color" content="#3b2a20">
+<meta name="theme-color" content="#6b4226">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icone-192.png">
+<link rel="apple-touch-icon" href="/icone-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Popotte café</title>
 <style>
 :root{
@@ -109,6 +114,18 @@ body.accueil #app{flex:1;min-height:0;display:flex;flex-direction:column}
 .notif li{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .notif ul{list-style:none;margin:0;padding:0}
 button.ok-outline{background:transparent;border:2px solid var(--ok);color:var(--ok);font-weight:600}
+/* Accueil ajusté à l'écran : la grille est calculée en JS (ajusterAccueil) pour que toutes les tuiles tiennent */
+.grid.home.fit{overflow:hidden;gap:8px;grid-auto-rows:auto;align-content:stretch}
+.grid.home.fit .member{padding:4px 10px!important;gap:10px!important;font-size:inherit}
+.grid.home.fit .avatar:not(.sm){width:var(--av,48px);height:var(--av,48px)}
+.grid.home.fit .avatar.init:not(.sm){font-size:calc(var(--av,48px) * .38)}
+.grid.home.fit .member .name{font-size:1em}
+.grid.home.fit .member .star{font-size:.6em}
+.grid.home.fit .member .due{font-size:1.05em}
+.grid.home.fit .member .due.wait{font-size:.75em}
+.grid.home.fit .member .meta{display:none}
+body.accueil .home-title{margin:0 0 6px;font-size:14px}
+#btnFs{font-size:16px;line-height:1}
 @media print{
   header,.no-print,.tabs{display:none!important}
   body{background:#fff;color:#000}
@@ -124,6 +141,7 @@ button.ok-outline{background:transparent;border:2px solid var(--ok);color:var(--
     <div class="sub" id="hdrSub"></div>
   </div>
   <div class="row no-print">
+    <button class="ghost small hidden" id="btnFs" title="Plein écran" aria-label="Plein écran">⛶</button>
     <button class="ghost small" id="btnHome">Accueil</button>
     <button class="ghost small" id="btnAdmin">Gestionnaire</button>
   </div>
@@ -329,8 +347,46 @@ function renderHome(){
       </span></button>`;}).join("")}
     </div>`;
   app.querySelectorAll(".member").forEach(b=>b.onclick=()=>go("m/"+b.dataset.id));
+  ajusterAccueil();
   chargerAvatars();
 }
+// Choisit le nombre de colonnes et la taille du texte pour que toutes les tuiles tiennent sans défiler.
+function ajusterAccueil(){
+  const g=document.querySelector(".grid.home"); if(!g) return;
+  const n=g.children.length; if(!n) return;
+  g.classList.add("fit");
+  const W=g.clientWidth, H=g.clientHeight, gap=8;
+  if(W<50||H<50) return;
+  let best=null;
+  for(let c=1;c<=Math.min(n,6);c++){
+    const r=Math.ceil(n/c), w=(W-gap*(c-1))/c, h=(H-gap*(r-1))/r;
+    if(w<110) break;
+    // Une tuile idéale est environ 2,6 fois plus large que haute ; on garde la plus grande qui s'en approche.
+    const score=Math.min(w, h*2.6)*Math.min(1, h/40);
+    if(!best||score>best.score) best={c:c,r:r,w:w,h:h,score:score};
+  }
+  if(!best){ const c=Math.max(1,Math.floor((W+gap)/(110+gap))), r=Math.ceil(n/c); best={c:c,r:r,w:(W-gap*(c-1))/c,h:(H-gap*(r-1))/r}; }
+  g.style.gridTemplateColumns="repeat("+best.c+",1fr)";
+  g.style.gridTemplateRows="repeat("+best.r+",1fr)";
+  const av=Math.max(28,Math.min(best.h-12,best.w*0.3,96));
+  const txt=best.w-av-30;
+  let lg=8; g.querySelectorAll(".name").forEach(e=>{ lg=Math.max(lg,e.textContent.replace("GEST.","").length); });
+  const f=Math.max(12,Math.min(best.h*0.2,txt/(lg*0.6),26));
+  g.style.setProperty("--av",Math.round(av)+"px");
+  g.style.fontSize=Math.round(f)+"px";
+}
+window.addEventListener("resize",()=>{ if(document.body.classList.contains("accueil")) ajusterAccueil(); });
+// Plein écran : bouton ⛶ (si le navigateur le permet) ; une fois ajouté à l'écran d'accueil, le site s'ouvre directement sans barre d'adresse.
+(function(){
+  const d=document.documentElement, b=$("#btnFs");
+  const req=d.requestFullscreen||d.webkitRequestFullscreen;
+  const actif=()=>document.fullscreenElement||document.webkitFullscreenElement;
+  const standalone=window.matchMedia&&window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+  if(!req||standalone) return;
+  b.classList.remove("hidden");
+  b.onclick=()=>{ if(actif()){ (document.exitFullscreen||document.webkitExitFullscreen).call(document); } else { try{ const p=req.call(d); if(p&&p.catch) p.catch(()=>{}); }catch(_){} } };
+})();
+if("serviceWorker" in navigator){ window.addEventListener("load",()=>{ navigator.serviceWorker.register("/sw.js").catch(()=>{}); }); }
 
 /* ---------- Compte membre ---------- */
 function renderMembre(id){
