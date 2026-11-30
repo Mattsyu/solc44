@@ -428,6 +428,18 @@ export default async (req) => {
       }
     }
 
+    // E-mail de test : envoie le récapitulatif du mois en cours à une seule adresse, sans rien enregistrer.
+    if (route === "envoyerTest" && req.method === "POST") {
+      const to = emailsValides(body.to);
+      if (to.length !== 1) throw new HttpError(400, "Indique une seule adresse.");
+      const { data } = await lireDonnees(s);
+      try {
+        return json({ envoyeA: await envoyerRecap(data, moisDe(Date.now()), to) });
+      } catch (e) {
+        throw new HttpError(400, e.message);
+      }
+    }
+
     if (route === "emailsMembres" && req.method === "GET") {
       const { data } = await lireDonnees(s);
       return json({ emails: Object.fromEntries(data.membres.filter((m) => m.email).map((m) => [m.id, m.email])) });

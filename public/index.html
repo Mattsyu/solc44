@@ -676,7 +676,9 @@ function admReglages(){
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);margin-top:12px"><input type="checkbox" id="ea" style="width:auto" ${rg.envoiAuto?"checked":""}> Envoyer automatiquement le récapitulatif du mois écoulé, le 1er de chaque mois</label>
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);margin-top:8px"><input type="checkbox" id="em2" style="width:auto" ${rg.envoiMembres!==false?"checked":""}> Envoyer aussi à chaque membre son relevé personnel le 1er du mois (adresses dans l'onglet Membres)</label>
     <p class="hint hidden" id="emNon">⚠️ L'envoi n'est pas encore activé sur le serveur : il manque le compte d'envoi dans Netlify (voir LISEZMOI).</p>
-    <div style="margin-top:12px"><button class="primary" id="sem">Enregistrer</button></div></div>
+    <div style="margin-top:12px"><button class="primary" id="sem">Enregistrer</button></div>
+    <label for="et" style="margin-top:16px">Tester l'envoi (reçoit le récapitulatif du mois en cours, rien n'est enregistré)</label>
+    <div class="row"><input id="et" type="email" placeholder="prenom.nom@exemple.fr" style="flex:1;min-width:200px"><button id="set">✉️ Envoyer un test</button></div></div>
     <div class="panel"><h2>Mot de passe gestionnaire</h2>
     <label>Nouveau mot de passe</label><input type="password" id="np1" autocomplete="new-password">
     <label>Confirmer</label><input type="password" id="np2" autocomplete="new-password">
@@ -706,6 +708,8 @@ function admReglages(){
     if(!nom) return toast("Donne un nom à l'article"); if(!(prix>=0)) return toast("Indique le prix");
     adminAction("ajouterProduit",{nom,emoji:$("#pe").value,prix},nom+" ajouté");};
   $("#sem").onclick=()=>adminAction("reglagesEmail",{emails:$("#em").value,envoiAuto:$("#ea").checked,envoiMembres:$("#em2").checked},"Réglages e-mail enregistrés");
+  $("#set").onclick=()=>{ const to=$("#et").value.trim(); if(!to){ toast("Indique une adresse"); return; }
+    action(async()=>{ const d=await api("envoyerTest",{to:to}); toast("✉️ Test envoyé à "+d.envoyeA.join(", ")); }); };
   api("info").then(d=>{ if(!d.emailPret && $("#emNon")) $("#emNon").classList.remove("hidden"); }).catch(()=>{});
   $("#smdp").onclick=()=>{const a=$("#np1").value,b=$("#np2").value;
     if(a.length<4)return toast("4 caractères minimum");if(a!==b)return toast("Les deux mots de passe diffèrent");
