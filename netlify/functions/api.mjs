@@ -3,6 +3,7 @@
 // Toutes les routes sont sous /api/*.
 import { getStore } from "@netlify/blobs";
 import crypto from "node:crypto";
+import { migrer, envoyerRecap, envoyerReleves, construireReleve, emailPret, moisDe, moisPrecedent } from "../lib/recap.mjs";
 
 /* ===== Valeurs de départ (utilisées seulement au tout premier lancement) ===== */
 const DEPART = {
@@ -13,7 +14,6 @@ const DEPART = {
   gestionnaire: "Benjamin",
   prix: { cafe: 0.2, eau: 0.5, soft: 0.6 },
 };
-const PRODUITS = ["cafe", "eau", "soft"];
 // Mot de passe initial : variable d'environnement ADMIN_PASSWORD sur Netlify, sinon "popotte".
 const MDP_INITIAL = () => process.env.ADMIN_PASSWORD || "popotte";
 // Mot de passe d'accès au site : variable d'environnement SITE_PASSWORD sur Netlify (obligatoire).
@@ -43,6 +43,12 @@ function donneesInitiales() {
       { id: uid(), nom: DEPART.gestionnaire, gestionnaire: true, actif: true },
     ],
     prix: { ...DEPART.prix },
+    produits: [
+      { k: "cafe", nom: "Café", emoji: "☕", prix: DEPART.prix.cafe, actif: true },
+      { k: "eau", nom: "Eau", emoji: "💧", prix: DEPART.prix.eau, actif: true },
+      { k: "soft", nom: "Soft", emoji: "🥤", prix: DEPART.prix.soft, actif: true },
+    ],
+    reglages: { emails: [], envoiAuto: true },
     consos: [],
     paiements: [],
     signalements: [], // paiements déclarés par les membres, en attente de confirmation
@@ -108,8 +114,7 @@ function jetonValide(jeton, auth) {
 async function lireDonnees(s) {
   const r = await s.getWithMetadata("data", { type: "json" });
   if (r) {
-    r.data.signalements ||= [];
-    return { data: r.data, etag: r.etag };
+    return { data: migrer(r.data), etag: r.etag };
   }
   const data = donneesInitiales();
   const res = await s.setJSON("data", data, { onlyIfNew: true });
@@ -130,6 +135,11 @@ async function modifier(s, fn) {
   throw new HttpError(409, "Trop de modifications simultanées, réessayez.");
 }
 
+// Les adresses e-mail ne sont envoyées qu'au gestionnaire connecté (route emailsMembres).
+function publique(data) {
+  return { ...data, membres: data.membres.map(({ email, ...m }) => ({ ...m, aEmail: !!email })) };
+}
+
 function trouverMembre(data, id) {
   const m = data.membres.find((x) => x.id === id);
   if (!m) throw new HttpError(404, "Membre introuvable.");
@@ -140,10 +150,55 @@ function nomValide(v) {
   if (!nom) throw new HttpError(400, "Nom vide.");
   return nom;
 }
+function trouverProduit(data, k) {
+  const p = data.produits.find((x) => x.k === k);
+  if (!p) throw new HttpError(404, "Article introuvable.");
+  return p;
+}
+function emojiValide(v) {
+  return String(v || "").trim().slice(0, 8);
+}
+function syncPrix(d) {
+  d.prix = Object.fromEntries(d.produits.map((p) => [p.k, p.prix]));
+}
+function emailsValides(v) {
+  const liste = (Array.isArray(v) ? v : String(v || "").split(/[\s,;]+/)).map((x) => String(x).trim()).filter(Boolean);
+  if (liste.length > 5) throw new HttpError(400, "5 adresses maximum.");
+  for (const e of liste) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 120) throw new HttpError(400, "Adresse invalide : " + e);
+  return liste;
+}
 function prixValide(v) {
   const n = Number(v);
   if (!Number.isFinite(n) || n < 0 || n > 100) throw new HttpError(400, "Prix invalide.");
   return r2(n);
+}
+
+// Parties des données touchées par chaque opération du gestionnaire (pour « Annuler la dernière action »).
+const CLES_OP = {
+  paiement: ["paiements"], confirmerSignalement: ["paiements", "signalements"], refuserSignalement: ["signalements"],
+  annulerPaiement: ["paiements"], ajouterMembre: ["membres"], renommer: ["membres"], basculerGestionnaire: ["membres"],
+  basculerActif: ["membres"], emailMembre: ["membres"], prix: ["produits", "prix"], ajouterProduit: ["produits", "prix"], modifierProduit: ["produits", "prix"],
+  basculerProduit: ["produits", "prix"], deplacerProduit: ["produits", "prix"], reglagesEmail: ["reglages"],
+  restaurer: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages"],
+  restaurerSauvegarde: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages"],
+};
+const LISTES_AVEC_ID = ["membres", "paiements", "signalements", "consos"];
+const copie = (x) => JSON.parse(JSON.stringify(x === undefined ? null : x));
+const RESTAURATIONS = ["restaurer", "restaurerSauvegarde"];
+
+// Remet les parties touchées dans leur état d'avant, sans effacer ce que les membres ont ajouté entre-temps.
+function defaire(d, a) {
+  for (const k of a.cles) {
+    const avant = a.avant[k];
+    if (!LISTES_AVEC_ID.includes(k) || a.complet || !Array.isArray(avant)) { d[k] = copie(avant); continue; }
+    const idsAvant = new Set(avant.map((x) => x.id));
+    const ajoutes = new Set((a.idsApres[k] || []).filter((id) => !idsAvant.has(id)));
+    const actuels = (d[k] || []).filter((x) => !ajoutes.has(x.id));
+    const parId = new Map(actuels.map((x) => [x.id, x]));
+    for (const x of avant) parId.set(x.id, copie(x));
+    const ordre = [...avant.map((x) => x.id), ...actuels.map((x) => x.id).filter((id) => !idsAvant.has(id))];
+    d[k] = ordre.map((id) => parId.get(id));
+  }
 }
 
 // Opérations réservées au gestionnaire.
@@ -152,7 +207,9 @@ const OPS_ADMIN = {
     trouverMembre(d, b.membreId);
     const montant = r2(Number(b.montant));
     if (!(montant > 0) || montant > 10000) throw new HttpError(400, "Montant invalide.");
-    d.paiements.push({ id: uid(), membreId: b.membreId, montant, ts: Date.now() });
+    const pmt = { id: uid(), membreId: b.membreId, montant, ts: Date.now() };
+    if (b.credit) pmt.credit = true;
+    d.paiements.push(pmt);
   },
   confirmerSignalement(d, b) {
     const sg = d.signalements.find((x) => x.id === b.signalementId);
@@ -189,17 +246,58 @@ const OPS_ADMIN = {
     m.actif = !m.actif;
   },
   prix(d, b) {
-    d.prix = Object.fromEntries(PRODUITS.map((k) => [k, prixValide(b[k])]));
+    for (const p of d.produits) if (b[p.k] != null) p.prix = prixValide(b[p.k]);
+    syncPrix(d);
+  },
+  ajouterProduit(d, b) {
+    if (d.produits.length >= 30) throw new HttpError(400, "30 articles maximum.");
+    d.produits.push({ k: "p" + uid(), nom: nomValide(b.nom).slice(0, 30), emoji: emojiValide(b.emoji), prix: prixValide(b.prix), actif: true });
+    syncPrix(d);
+  },
+  modifierProduit(d, b) {
+    const p = trouverProduit(d, b.k);
+    p.nom = nomValide(b.nom).slice(0, 30);
+    p.emoji = emojiValide(b.emoji);
+    p.prix = prixValide(b.prix);
+    syncPrix(d);
+  },
+  basculerProduit(d, b) {
+    const p = trouverProduit(d, b.k);
+    if (p.actif && d.produits.filter((x) => x.actif).length <= 1) throw new HttpError(400, "Il faut garder au moins un article.");
+    p.actif = !p.actif;
+  },
+  deplacerProduit(d, b) {
+    const i = d.produits.findIndex((x) => x.k === b.k), j = i + (b.sens < 0 ? -1 : 1);
+    if (i < 0 || j < 0 || j >= d.produits.length) return;
+    [d.produits[i], d.produits[j]] = [d.produits[j], d.produits[i]];
+  },
+  restaurerSauvegarde(d, b) {
+    OPS_ADMIN.restaurer(d, b);
+  },
+  reglagesEmail(d, b) {
+    d.reglages.emails = emailsValides(b.emails);
+    d.reglages.envoiAuto = !!b.envoiAuto;
+    if (b.envoiMembres !== undefined) d.reglages.envoiMembres = !!b.envoiMembres;
+  },
+  emailMembre(d, b) {
+    const m = trouverMembre(d, b.membreId);
+    const liste = emailsValides(b.email);
+    if (liste.length > 1) throw new HttpError(400, "Une seule adresse par membre.");
+    if (liste.length) m.email = liste[0]; else delete m.email;
   },
   restaurer(d, b) {
     const x = b.donnees;
     if (!x || !Array.isArray(x.membres) || !Array.isArray(x.consos) || !Array.isArray(x.paiements) || !x.prix)
       throw new HttpError(400, "Sauvegarde invalide.");
-    d.membres = x.membres;
+    const emails = new Map(d.membres.filter((m) => m.email).map((m) => [m.id, m.email]));
+    d.membres = x.membres.map(({ aEmail, ...m }) => (m.email || !emails.has(m.id) ? m : { ...m, email: emails.get(m.id) }));
     d.consos = x.consos;
     d.paiements = x.paiements;
     d.prix = x.prix;
     d.signalements = Array.isArray(x.signalements) ? x.signalements : [];
+    if (Array.isArray(x.produits)) d.produits = x.produits; else delete d.produits;
+    if (x.reglages) d.reglages = x.reglages;
+    migrer(d);
   },
 };
 
@@ -231,22 +329,22 @@ export default async (req) => {
     // État complet (lecture libre sur la tablette).
     if (route === "etat" && req.method === "GET") {
       const { data } = await lireDonnees(s);
-      return json(data);
+      return json(publique(data));
     }
 
     // Un membre ajoute un café, une eau ou un soft. Prix et heure fixés par le serveur.
     if (route === "conso" && req.method === "POST") {
-      if (!PRODUITS.includes(body.type)) throw new HttpError(400, "Type invalide.");
       const { data, resultat } = await modifier(s, (d) => {
         const m = trouverMembre(d, body.membreId);
         if (!m.actif) throw new HttpError(400, "Membre désactivé.");
-        const prix = d.prix[body.type];
-        if (typeof prix !== "number") throw new HttpError(400, "Prix non défini pour ce produit.");
+        const produit = d.produits.find((x) => x.k === body.type && x.actif);
+        if (!produit) throw new HttpError(400, "Cet article n'est plus proposé.");
+        const prix = produit.prix;
         const c = { id: uid(), membreId: m.id, type: body.type, prix, ts: Date.now() };
         d.consos.push(c);
         return c;
       });
-      return json({ etat: data, conso: resultat });
+      return json({ etat: publique(data), conso: resultat });
     }
 
     // Un membre annule son dernier ajout (10 minutes max).
@@ -257,7 +355,7 @@ export default async (req) => {
         if (Date.now() - c.ts > DELAI_ANNULATION_MS) throw new HttpError(400, "Trop tard pour annuler.");
         d.consos = d.consos.filter((x) => x.id !== c.id);
       });
-      return json({ etat: data });
+      return json({ etat: publique(data) });
     }
 
     // Un membre signale qu'il a payé : le gestionnaire devra confirmer.
@@ -269,7 +367,7 @@ export default async (req) => {
         d.signalements = d.signalements.filter((x) => x.membreId !== m.id); // un seul signalement en attente par membre
         d.signalements.push({ id: uid(), membreId: m.id, montant, ts: Date.now() });
       });
-      return json({ etat: data });
+      return json({ etat: publique(data) });
     }
 
     // Un membre annule son propre signalement tant qu'il n'est pas confirmé.
@@ -277,7 +375,7 @@ export default async (req) => {
       const { data } = await modifier(s, (d) => {
         d.signalements = d.signalements.filter((x) => !(x.membreId === body.membreId && x.id === body.signalementId));
       });
-      return json({ etat: data });
+      return json({ etat: publique(data) });
     }
 
     const auth = await lireAuth(s);
@@ -293,7 +391,7 @@ export default async (req) => {
     }
 
     if (route === "info" && req.method === "GET") {
-      return json({ mdpParDefaut: !!auth.parDefaut });
+      return json({ mdpParDefaut: !!auth.parDefaut, emailPret: emailPret() });
     }
 
     if (route === "login" && req.method === "POST") {
@@ -319,6 +417,51 @@ export default async (req) => {
       return json({ jeton: creerJeton(nouvelAuth) });
     }
 
+    if (route === "envoyerRecap" && req.method === "POST") {
+      const mk = /^\d{4}-\d{2}$/.test(String(body.mois)) ? body.mois : moisDe(Date.now());
+      const { data } = await lireDonnees(s);
+      try {
+        const to = await envoyerRecap(data, mk, data.reglages.emails);
+        return json({ envoyeA: to });
+      } catch (e) {
+        throw new HttpError(400, e.message);
+      }
+    }
+
+    // E-mail de test : envoie le récapitulatif du mois en cours à une seule adresse, sans rien enregistrer.
+    if (route === "envoyerTest" && req.method === "POST") {
+      const to = emailsValides(body.to);
+      if (to.length !== 1) throw new HttpError(400, "Indique une seule adresse.");
+      const { data } = await lireDonnees(s);
+      try {
+        return json({ envoyeA: await envoyerRecap(data, moisDe(Date.now()), to) });
+      } catch (e) {
+        throw new HttpError(400, e.message);
+      }
+    }
+
+    if (route === "emailsMembres" && req.method === "GET") {
+      const { data } = await lireDonnees(s);
+      return json({ emails: Object.fromEntries(data.membres.filter((m) => m.email).map((m) => [m.id, m.email])) });
+    }
+    if (route === "envoyerReleves" && req.method === "POST") {
+      const mk = /^\d{4}-\d{2}$/.test(String(body.mois)) ? body.mois : moisPrecedent();
+      const { data } = await lireDonnees(s);
+      if (!emailPret()) throw new HttpError(400, "L'envoi d'e-mails n'est pas encore configuré sur Netlify (voir LISEZMOI).");
+      if (body.membreId) {
+        const m = trouverMembre(data, body.membreId);
+        if (!m.email) throw new HttpError(400, "Pas d'adresse e-mail pour " + m.nom + ".");
+        const tmp = { ...data, membres: [m] };
+        return json(await envoyerReleves(tmp, mk));
+      }
+      return json(await envoyerReleves(data, mk));
+    }
+    if (route === "apercuReleve" && req.method === "POST") {
+      const { data } = await lireDonnees(s);
+      const mk = /^\d{4}-\d{2}$/.test(String(body.mois)) ? body.mois : moisPrecedent();
+      return json(construireReleve(data, trouverMembre(data, body.membreId), mk));
+    }
+
     if (route === "admin" && req.method === "POST") {
       const op = OPS_ADMIN[body.op];
       if (!op) throw new HttpError(400, "Opération inconnue.");
@@ -331,9 +474,49 @@ export default async (req) => {
           throw new HttpError(400, "Image invalide ou trop lourde.");
         await s.set("avatar/" + body.membreId, img);
       }
+      if (body.op === "restaurerSauvegarde") {
+        const x = await s.get("sauvegardes/" + String(body.date || "").replace(/[^0-9-]/g, ""), { type: "json" });
+        if (!x) throw new HttpError(404, "Sauvegarde introuvable.");
+        body.donnees = x;
+      }
       if (body.op === "retirerAvatar") await s.delete("avatar/" + String(body.membreId || "").replace(/[^a-z0-9]/gi, ""));
-      const { data } = await modifier(s, (d) => op(d, body));
-      return json({ etat: data });
+      const cles = CLES_OP[body.op];
+      let trace = null;
+      const { data } = await modifier(s, (d) => {
+        const avant = cles ? Object.fromEntries(cles.map((k) => [k, copie(d[k])])) : null;
+        op(d, body);
+        if (cles) {
+          trace = { cles, avant, complet: RESTAURATIONS.includes(body.op),
+            idsApres: Object.fromEntries(cles.filter((k) => LISTES_AVEC_ID.includes(k)).map((k) => [k, (d[k] || []).map((x) => x.id)])) };
+          d.derniereAction = { libelle: String(body.libelle || body.op).slice(0, 120), ts: Date.now() };
+        } else delete d.derniereAction;
+      });
+      if (trace) await s.setJSON("annuler", { ...trace, ts: data.derniereAction.ts });
+      return json({ etat: publique(data) });
+    }
+
+    if (route === "annulerDerniere" && req.method === "POST") {
+      const a = await s.get("annuler", { type: "json" });
+      const { data } = await modifier(s, (d) => {
+        if (!a || !d.derniereAction || d.derniereAction.ts !== a.ts) throw new HttpError(400, "Rien à annuler.");
+        defaire(d, a);
+        migrer(d);
+        delete d.derniereAction;
+      });
+      await s.delete("annuler");
+      return json({ etat: publique(data) });
+    }
+
+    // Sauvegardes automatiques (une par semaine, les 8 dernières sont gardées).
+    if (route === "sauvegardes" && req.method === "GET") {
+      const { blobs } = await s.list({ prefix: "sauvegardes/" });
+      return json({ sauvegardes: blobs.map((b) => b.key.slice("sauvegardes/".length)).sort().reverse() });
+    }
+    if (route === "sauvegarde" && req.method === "GET") {
+      const cle = String(new URL(req.url).searchParams.get("date") || "").replace(/[^0-9-]/g, "");
+      const x = await s.get("sauvegardes/" + cle, { type: "json" });
+      if (!x) throw new HttpError(404, "Sauvegarde introuvable.");
+      return json({ donnees: x });
     }
 
     throw new HttpError(404, "Route inconnue.");
