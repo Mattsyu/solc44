@@ -320,15 +320,23 @@ function avatar(m, cls=""){
   const ini=m.nom.split(/[\s-]+/).filter(Boolean).map(x=>x[0]).join("").slice(0,2).toUpperCase();
   return `<span class="avatar init ${cls}" style="background:${c}">${esc(ini)}</span>`;
 }
+// Retire de la mémoire de l'appareil les anciennes versions de l'image d'un membre (et l'ancien format "av:").
+function oublierAvatar(id){
+  try{ for(let i=localStorage.length-1;i>=0;i--){ const c=localStorage.key(i);
+    if(c && (c.indexOf("av:")===0 || (id && c.indexOf("av2:"+id+":")===0))) localStorage.removeItem(c); } }catch(_){}
+}
+oublierAvatar("");
 async function chargerAvatars(){
   for (const el of document.querySelectorAll("[data-av]")){
     if (el.querySelector("img")) continue;
     const k=el.dataset.av+":"+el.dataset.v;
     let img=cacheAvatars.get(k);
-    if(!img){ try{ img=localStorage.getItem("av:"+k); }catch(_){} }
+    if(!img){ try{ img=localStorage.getItem("av2:"+k); }catch(_){} }
     if(!img){
-      try{ img=(await api("avatar?id="+encodeURIComponent(el.dataset.av))).image; }catch(_){ continue; }
-      try{ localStorage.setItem("av:"+k,img); }catch(_){}
+      // La version dans l'adresse oblige le navigateur à reprendre la nouvelle image (sinon il garde l'ancienne en cache).
+      try{ img=(await api("avatar?id="+encodeURIComponent(el.dataset.av)+"&v="+encodeURIComponent(el.dataset.v))).image; }catch(_){ continue; }
+      oublierAvatar(el.dataset.av);
+      try{ localStorage.setItem("av2:"+k,img); }catch(_){}
     }
     cacheAvatars.set(k,img);
     document.querySelectorAll(`[data-av="${el.dataset.av}"][data-v="${el.dataset.v}"]`).forEach(x=>{ if(!x.querySelector("img")) x.innerHTML=`<img src="${img}" alt="">`; });
