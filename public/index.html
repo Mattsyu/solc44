@@ -33,6 +33,7 @@ button.primary{background:var(--brand);color:var(--brand-ink)}
 button.ghost{background:transparent;border:1px solid currentColor;color:inherit}
 button.ok{background:var(--ok);color:#fff}
 button.danger{background:var(--danger);color:#fff}
+.rappel{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--danger);color:#fff;font-size:17px;line-height:1.35}
 button.small{padding:8px 12px;font-size:14px;border-radius:10px}
 input,select{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);width:100%}
 label{display:block;font-size:14px;color:var(--muted);margin:10px 0 4px}
@@ -298,7 +299,6 @@ function render(){
   document.body.classList.remove("accueil");
   if (!db || verrouille) return;
   const h=location.hash.slice(1);
-  $("#hdrSub").textContent = PRODUITS.map(x=>`${x.nom} ${euro(x.prix)}`).join(" · ");
   const nb=(db.signalements||[]).length;
   $("#btnAdmin").innerHTML = "Gestionnaire"+(nb?`<span class="badge" title="Paiements signalés à confirmer">${nb}</span>`:"");
   if (h.startsWith("m/")) return renderMembre(h.slice(2));
@@ -320,15 +320,23 @@ function avatar(m, cls=""){
   const ini=m.nom.split(/[\s-]+/).filter(Boolean).map(x=>x[0]).join("").slice(0,2).toUpperCase();
   return `<span class="avatar init ${cls}" style="background:${c}">${esc(ini)}</span>`;
 }
+// Retire de la mémoire de l'appareil les anciennes versions de l'image d'un membre (et l'ancien format "av:").
+function oublierAvatar(id){
+  try{ for(let i=localStorage.length-1;i>=0;i--){ const c=localStorage.key(i);
+    if(c && (c.indexOf("av:")===0 || (id && c.indexOf("av2:"+id+":")===0))) localStorage.removeItem(c); } }catch(_){}
+}
+oublierAvatar("");
 async function chargerAvatars(){
   for (const el of document.querySelectorAll("[data-av]")){
     if (el.querySelector("img")) continue;
     const k=el.dataset.av+":"+el.dataset.v;
     let img=cacheAvatars.get(k);
-    if(!img){ try{ img=localStorage.getItem("av:"+k); }catch(_){} }
+    if(!img){ try{ img=localStorage.getItem("av2:"+k); }catch(_){} }
     if(!img){
-      try{ img=(await api("avatar?id="+encodeURIComponent(el.dataset.av))).image; }catch(_){ continue; }
-      try{ localStorage.setItem("av:"+k,img); }catch(_){}
+      // La version dans l'adresse oblige le navigateur à reprendre la nouvelle image (sinon il garde l'ancienne en cache).
+      try{ img=(await api("avatar?id="+encodeURIComponent(el.dataset.av)+"&v="+encodeURIComponent(el.dataset.v))).image; }catch(_){ continue; }
+      oublierAvatar(el.dataset.av);
+      try{ localStorage.setItem("av2:"+k,img); }catch(_){}
     }
     cacheAvatars.set(k,img);
     document.querySelectorAll(`[data-av="${el.dataset.av}"][data-v="${el.dataset.v}"]`).forEach(x=>{ if(!x.querySelector("img")) x.innerHTML=`<img src="${img}" alt="">`; });
@@ -406,6 +414,12 @@ window.addEventListener("resize",()=>{ if(document.body.classList.contains("accu
 if("serviceWorker" in navigator){ window.addEventListener("load",()=>{ navigator.serviceWorker.register("/sw.js").catch(()=>{}); }); }
 
 /* ---------- Compte membre ---------- */
+// Rappel en rouge sur le profil quand la somme due dépasse ce montant (en euros).
+const SEUIL_RAPPEL=20;
+function gestionnairesTxt(){
+  const g=db.membres.filter(x=>x.gestionnaire&&x.actif!==false).map(x=>esc(x.nom));
+  return g.length?"auprès de "+g.join(" ou "):"auprès du gestionnaire";
+}
 function renderMembre(id){
   if(!retourT) planifierRetour(RETOUR_INACTIF_MS);
   const m=membre(id); if(!m) return go("");
@@ -419,6 +433,7 @@ function renderMembre(id){
   app.innerHTML = `
     <div class="panel">
       <div class="row"><h2 style="margin:0">${esc(m.nom)}</h2><span class="spacer"></span><button class="small" id="back">← Retour</button></div>
+      ${s>SEUIL_RAPPEL?`<div class="rappel">⚠️ <b>Pense à payer !</b> Tu dois ${euro(s)}, au-delà de ${euro(SEUIL_RAPPEL)}. Merci de régler ${gestionnairesTxt()}.</div>`:""}
       <div class="big-actions">
         ${PRODUITS.map(x=>`<button style="background:${x.couleur}" data-add="${x.k}">${esc(x.emoji||"")} + ${esc(x.nom)}<small>${euro(x.prix)}</small></button>`).join("")}
       </div>

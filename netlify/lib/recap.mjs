@@ -82,7 +82,8 @@ export const emailPret = () => gmailPret() || brevoPret();
 // Envoi générique : { to: [...], sujet, html?, texte?, pieces?: [{ nom, contenu, type }] }
 async function envoyer({ to, sujet, html, texte, pieces = [] }) {
   if (!emailPret()) throw new Error("L'envoi d'e-mails n'est pas encore configuré sur Netlify (voir LISEZMOI).");
-  if (gmailPret()) {
+  // Brevo passe en premier s'il est configuré (pas besoin de mot de passe d'application Gmail).
+  if (gmailPret() && !brevoPret()) {
     const { default: nodemailer } = await import("nodemailer");
     const t = nodemailer.createTransport({ service: "gmail", auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD.replace(/\s+/g, "") } });
     try {
