@@ -3,6 +3,7 @@
 // Toutes les routes sont sous /api/*.
 import { getStore } from "@netlify/blobs";
 import crypto from "node:crypto";
+import { migrer, envoyerRecap, emailPret, moisDe } from "../lib/recap.mjs";
 
 /* ===== Valeurs de départ (utilisées seulement au tout premier lancement) ===== */
 const DEPART = {
@@ -13,7 +14,6 @@ const DEPART = {
   gestionnaire: "Benjamin",
   prix: { cafe: 0.2, eau: 0.5, soft: 0.6 },
 };
-const PRODUITS = ["cafe", "eau", "soft"];
 // Mot de passe initial : variable d'environnement ADMIN_PASSWORD sur Netlify, sinon "popotte".
 const MDP_INITIAL = () => process.env.ADMIN_PASSWORD || "popotte";
 // Mot de passe d'accès au site : variable d'environnement SITE_PASSWORD sur Netlify (obligatoire).
@@ -43,6 +43,12 @@ function donneesInitiales() {
       { id: uid(), nom: DEPART.gestionnaire, gestionnaire: true, actif: true },
     ],
     prix: { ...DEPART.prix },
+    produits: [
+      { k: "cafe", nom: "Café", emoji: "☕", prix: DEPART.prix.cafe, actif: true },
+      { k: "eau", nom: "Eau", emoji: "💧", prix: DEPART.prix.eau, actif: true },
+      { k: "soft", nom: "Soft", emoji: "🥤", prix: DEPART.prix.soft, actif: true },
+    ],
+    reglages: { emails: [], envoiAuto: true },
     consos: [],
     paiements: [],
     signalements: [], // paiements déclarés par les membres, en attente de confirmation
@@ -108,8 +114,7 @@ function jetonValide(jeton, auth) {
 async function lireDonnees(s) {
   const r = await s.getWithMetadata("data", { type: "json" });
   if (r) {
-    r.data.signalements ||= [];
-    return { data: r.data, etag: r.etag };
+    return { data: migrer(r.data), etag: r.etag };
   }
   const data = donneesInitiales();
   const res = await s.setJSON("data", data, { onlyIfNew: true });
@@ -139,6 +144,23 @@ function nomValide(v) {
   const nom = String(v || "").trim().slice(0, 60);
   if (!nom) throw new HttpError(400, "Nom vide.");
   return nom;
+}
+function trouverProduit(data, k) {
+  const p = data.produits.find((x) => x.k === k);
+  if (!p) throw new HttpError(404, "Article introuvable.");
+  return p;
+}
+function emojiValide(v) {
+  return String(v || "").trim().slice(0, 8);
+}
+function syncPrix(d) {
+  d.prix = Object.fromEntries(d.produits.map((p) => [p.k, p.prix]));
+}
+function emailsValides(v) {
+  const liste = (Array.isArray(v) ? v : String(v || "").split(/[\s,;]+/)).map((x) => String(x).trim()).filter(Boolean);
+  if (liste.length > 5) throw new HttpError(400, "5 adresses maximum.");
+  for (const e of liste) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 120) throw new HttpError(400, "Adresse invalide : " + e);
+  return liste;
 }
 function prixValide(v) {
   const n = Number(v);
@@ -189,7 +211,34 @@ const OPS_ADMIN = {
     m.actif = !m.actif;
   },
   prix(d, b) {
-    d.prix = Object.fromEntries(PRODUITS.map((k) => [k, prixValide(b[k])]));
+    for (const p of d.produits) if (b[p.k] != null) p.prix = prixValide(b[p.k]);
+    syncPrix(d);
+  },
+  ajouterProduit(d, b) {
+    if (d.produits.length >= 30) throw new HttpError(400, "30 articles maximum.");
+    d.produits.push({ k: "p" + uid(), nom: nomValide(b.nom).slice(0, 30), emoji: emojiValide(b.emoji), prix: prixValide(b.prix), actif: true });
+    syncPrix(d);
+  },
+  modifierProduit(d, b) {
+    const p = trouverProduit(d, b.k);
+    p.nom = nomValide(b.nom).slice(0, 30);
+    p.emoji = emojiValide(b.emoji);
+    p.prix = prixValide(b.prix);
+    syncPrix(d);
+  },
+  basculerProduit(d, b) {
+    const p = trouverProduit(d, b.k);
+    if (p.actif && d.produits.filter((x) => x.actif).length <= 1) throw new HttpError(400, "Il faut garder au moins un article.");
+    p.actif = !p.actif;
+  },
+  deplacerProduit(d, b) {
+    const i = d.produits.findIndex((x) => x.k === b.k), j = i + (b.sens < 0 ? -1 : 1);
+    if (i < 0 || j < 0 || j >= d.produits.length) return;
+    [d.produits[i], d.produits[j]] = [d.produits[j], d.produits[i]];
+  },
+  reglagesEmail(d, b) {
+    d.reglages.emails = emailsValides(b.emails);
+    d.reglages.envoiAuto = !!b.envoiAuto;
   },
   restaurer(d, b) {
     const x = b.donnees;
@@ -200,6 +249,9 @@ const OPS_ADMIN = {
     d.paiements = x.paiements;
     d.prix = x.prix;
     d.signalements = Array.isArray(x.signalements) ? x.signalements : [];
+    if (Array.isArray(x.produits)) d.produits = x.produits; else delete d.produits;
+    if (x.reglages) d.reglages = x.reglages;
+    migrer(d);
   },
 };
 
@@ -236,12 +288,12 @@ export default async (req) => {
 
     // Un membre ajoute un café, une eau ou un soft. Prix et heure fixés par le serveur.
     if (route === "conso" && req.method === "POST") {
-      if (!PRODUITS.includes(body.type)) throw new HttpError(400, "Type invalide.");
       const { data, resultat } = await modifier(s, (d) => {
         const m = trouverMembre(d, body.membreId);
         if (!m.actif) throw new HttpError(400, "Membre désactivé.");
-        const prix = d.prix[body.type];
-        if (typeof prix !== "number") throw new HttpError(400, "Prix non défini pour ce produit.");
+        const produit = d.produits.find((x) => x.k === body.type && x.actif);
+        if (!produit) throw new HttpError(400, "Cet article n'est plus proposé.");
+        const prix = produit.prix;
         const c = { id: uid(), membreId: m.id, type: body.type, prix, ts: Date.now() };
         d.consos.push(c);
         return c;
@@ -293,7 +345,7 @@ export default async (req) => {
     }
 
     if (route === "info" && req.method === "GET") {
-      return json({ mdpParDefaut: !!auth.parDefaut });
+      return json({ mdpParDefaut: !!auth.parDefaut, emailPret: emailPret() });
     }
 
     if (route === "login" && req.method === "POST") {
@@ -317,6 +369,17 @@ export default async (req) => {
       const nouvelAuth = { sel, hash: hashMdp(nouveau, sel), secret: crypto.randomBytes(32).toString("hex"), parDefaut: false };
       await s.setJSON("auth", nouvelAuth);
       return json({ jeton: creerJeton(nouvelAuth) });
+    }
+
+    if (route === "envoyerRecap" && req.method === "POST") {
+      const mk = /^\d{4}-\d{2}$/.test(String(body.mois)) ? body.mois : moisDe(Date.now());
+      const { data } = await lireDonnees(s);
+      try {
+        const to = await envoyerRecap(data, mk, data.reglages.emails);
+        return json({ envoyeA: to });
+      } catch (e) {
+        throw new HttpError(400, e.message);
+      }
     }
 
     if (route === "admin" && req.method === "POST") {

@@ -53,3 +53,19 @@ Sur son écran, un membre qui doit de l'argent peut appuyer sur « J'ai payé »
 3. Lancer la popotte depuis la nouvelle icône : elle s'ouvre en plein écran, sans barre d'adresse.
 
 Sans installation, le bouton ⛶ en haut à droite passe aussi la page en plein écran (jusqu'au prochain rechargement).
+
+## Articles (café, eau, soft…)
+
+Dans Gestionnaire > Réglages > Articles : ajouter un article (emoji, nom, prix), le modifier, changer l'ordre des boutons ou le retirer. Un article retiré disparaît des boutons mais reste dans l'historique et les récapitulatifs.
+
+## Envoi du récapitulatif par e-mail (Brevo, gratuit)
+
+1. Créer un compte sur https://www.brevo.com et valider son adresse e-mail (elle sert d'expéditeur).
+2. Dans Brevo : menu « SMTP & API » > onglet « Clés API » > « Générer une nouvelle clé ». Copier la clé.
+3. Dans Netlify : Project configuration > Environment variables > Add a variable :
+   - `BREVO_API_KEY` = la clé Brevo (garder la case « Contains secret values » cochée) ;
+   - `EMAIL_FROM` = l'adresse validée dans Brevo.
+4. Netlify > Deploys > Trigger deploy > Deploy project, pour que les variables soient prises en compte.
+5. Dans la popotte : Gestionnaire > Réglages > Envoi par e-mail, saisir la ou les adresses de destination.
+
+Ensuite : bouton « ✉️ Envoyer par mail » dans le Récap mensuel, et envoi automatique du mois écoulé le 1er de chaque mois vers 8 h (fonction `netlify/functions/recap-mensuel.mjs`).
