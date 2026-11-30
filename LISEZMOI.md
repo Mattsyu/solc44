@@ -69,3 +69,7 @@ Dans Gestionnaire > Réglages > Articles : ajouter un article (emoji, nom, prix)
 5. Dans la popotte : Gestionnaire > Réglages > Envoi par e-mail, saisir la ou les adresses de destination.
 
 Ensuite : bouton « ✉️ Envoyer par mail » dans le Récap mensuel, et envoi automatique du mois écoulé le 1er de chaque mois vers 8 h (fonction `netlify/functions/recap-mensuel.mjs`).
+
+## Crédit (argent donné d'avance)
+
+Gestionnaire > Paiements > « 💳 Ajouter du crédit » : le montant rembourse d'abord ce qui est dû, le reste devient du crédit. Les consommations se déduisent du crédit ; la tuile du membre affiche « Crédit X € ». Pratique pour un visiteur de passage qui paie en espèces (l'ajouter d'abord dans Membres).

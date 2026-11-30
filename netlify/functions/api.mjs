@@ -174,7 +174,9 @@ const OPS_ADMIN = {
     trouverMembre(d, b.membreId);
     const montant = r2(Number(b.montant));
     if (!(montant > 0) || montant > 10000) throw new HttpError(400, "Montant invalide.");
-    d.paiements.push({ id: uid(), membreId: b.membreId, montant, ts: Date.now() });
+    const pmt = { id: uid(), membreId: b.membreId, montant, ts: Date.now() };
+    if (b.credit) pmt.credit = true;
+    d.paiements.push(pmt);
   },
   confirmerSignalement(d, b) {
     const sg = d.signalements.find((x) => x.id === b.signalementId);

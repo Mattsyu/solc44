@@ -52,7 +52,7 @@ export function construireRecap(data, mk) {
 
   const num = (v) => r2(v).toFixed(2).replace(".", ",");
   const rows = [
-    ["Membre", ...produits.map((p) => p.nom), "Montant du mois (€)", "Payé ce mois (€)", "Solde actuel (€)"],
+    ["Membre", ...produits.map((p) => p.nom), "Montant du mois (€)", "Payé ce mois (€)", "Solde actuel (€, négatif = crédit)"],
     ...lignes.map((l) => [l.nom, ...l.n, num(l.montant), num(l.paye), num(l.solde)]),
     ["Total", ...tot.n, num(tot.montant), num(tot.paye), ""],
   ];
@@ -64,7 +64,7 @@ export function construireRecap(data, mk) {
 <h2 style="color:#6b4226">☕ Popotte café — ${esc(libelleMois(mk))}</h2>
 <table style="border-collapse:collapse;font-size:14px">
 <tr><th ${tdl}>Membre</th>${produits.map((p) => `<th ${td}>${esc(p.emoji || "")} ${esc(p.nom)}</th>`).join("")}<th ${td}>Montant du mois</th><th ${td}>Payé ce mois</th><th ${td}>Solde actuel</th></tr>
-${lignes.map((l) => `<tr><td ${tdl}>${esc(l.nom)}</td>${l.n.map((v) => `<td ${td}>${v}</td>`).join("")}<td ${td}>${euro(l.montant)}</td><td ${td}>${euro(l.paye)}</td><td ${td}><b>${euro(l.solde)}</b></td></tr>`).join("\n")}
+${lignes.map((l) => `<tr><td ${tdl}>${esc(l.nom)}</td>${l.n.map((v) => `<td ${td}>${v}</td>`).join("")}<td ${td}>${euro(l.montant)}</td><td ${td}>${euro(l.paye)}</td><td ${td}><b>${l.solde < 0 ? "Crédit " + euro(-l.solde) : euro(l.solde)}</b></td></tr>`).join("\n")}
 <tr><th ${tdl}>Total</th>${tot.n.map((v) => `<th ${td}>${v}</th>`).join("")}<th ${td}>${euro(tot.montant)}</th><th ${td}>${euro(tot.paye)}</th><th ${td}></th></tr>
 </table>
 <p style="font-size:12px;color:#7a6a5e">Le fichier CSV joint s'ouvre avec Excel. Envoyé automatiquement par la popotte.</p></div>`;

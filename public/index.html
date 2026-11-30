@@ -345,8 +345,9 @@ function renderHome(){
         <span class="name">${esc(m.nom)}${m.gestionnaire?'<span class="star" title="Gestionnaire">GEST.</span>':''}</span>
         <span class="meta">Ce mois : ${PRODUITS.map(x=>`${st.n[x.k]} ${esc(x.nom.toLowerCase())}`).join(" · ")}</span>
         ${signalementDe(m.id)?`<span class="due wait">⏳ Paiement signalé</span>`
+          : s<0?`<span class="due zero">Crédit ${euro(-s)}</span>`
           : regle(m.id)?`<span class="due zero">Payé ✓</span>`
-          : `<span class="due ${s<=0?"zero":""}">${s<=0?(s<0?"Avance "+euro(-s):"À jour"):euro(s)}</span>`}
+          : `<span class="due ${s<=0?"zero":""}">${s<=0?"À jour":euro(s)}</span>`}
       </span></button>`;}).join("")}
     </div>`;
   app.querySelectorAll(".member").forEach(b=>b.onclick=()=>go("m/"+b.dataset.id));
@@ -408,7 +409,7 @@ function renderMembre(id){
         ${PRODUITS.map(x=>`<button style="background:${x.couleur}" data-add="${x.k}">${esc(x.emoji||"")} + ${esc(x.nom)}<small>${euro(x.prix)}</small></button>`).join("")}
       </div>
       <div class="stats">
-        <div class="stat"><div class="v" style="color:${s>0?"var(--warn)":"var(--ok)"}">${euro(Math.max(s,0))}</div><div class="l">${s<0?"Avance : "+euro(-s):"Reste à payer"}</div></div>
+        <div class="stat"><div class="v" style="color:${s>0?"var(--warn)":"var(--ok)"}">${euro(Math.abs(s))}</div><div class="l">${s<0?"💳 Crédit restant"+(PRODUITS[0]&&PRODUITS[0].prix>0?` : environ ${Math.floor(-s/PRODUITS[0].prix+1e-9)} × ${esc(PRODUITS[0].nom.toLowerCase())}`:""):"Reste à payer"}</div></div>
         <div class="stat"><div class="v">${euro(st.montant)}</div><div class="l">Consommé en ${monthLabel(mk)}</div></div>
         ${PRODUITS.map(x=>`<div class="stat"><div class="v">${st.n[x.k]}</div><div class="l">${esc(x.nom)} ce mois</div></div>`).join("")}
         <div class="stat"><div class="v">${euro(totalConso(id))}</div><div class="l">Total consommé depuis le début</div></div>
@@ -418,7 +419,7 @@ function renderMembre(id){
     ${zonePaiement(id)}
     <div class="panel">
       <h2>Derniers mouvements</h2>
-      ${hist.length?`<table><tbody>${hist.map(x=>`<tr><td>${fmtDate(x.ts)}</td><td>${x.k==="c"?`<span class="pill" style="color:${P[x.type]?P[x.type].couleur:"inherit"};border:1px solid currentColor">${esc((P[x.type]&&P[x.type].emoji)||"")} ${esc(nomProduit(x.type))}</span>`:`<span class="pill pay">Paiement</span>`}</td><td class="num">${x.k==="c"?euro(x.prix):"− "+euro(x.montant)}</td></tr>`).join("")}</tbody></table>`:`<p class="hint">Aucun mouvement pour l'instant.</p>`}
+      ${hist.length?`<table><tbody>${hist.map(x=>`<tr><td>${fmtDate(x.ts)}</td><td>${x.k==="c"?`<span class="pill" style="color:${P[x.type]?P[x.type].couleur:"inherit"};border:1px solid currentColor">${esc((P[x.type]&&P[x.type].emoji)||"")} ${esc(nomProduit(x.type))}</span>`:`<span class="pill pay">${x.credit?"💳 Crédit ajouté":"Paiement"}</span>`}</td><td class="num">${x.k==="c"?euro(x.prix):"+ "+euro(x.montant)}</td></tr>`).join("")}</tbody></table>`:`<p class="hint">Aucun mouvement pour l'instant.</p>`}
     </div>`;
   $("#back").onclick=()=>go("");
   const add=type=>action(async()=>{ await api("conso",{membreId:id,type}); toast((P[type].emoji||"")+" +1 "+P[type].nom+" pour "+m.nom); renderMembre(id); });
@@ -443,6 +444,7 @@ function zonePaiement(id){
   let contenu;
   if (sg) contenu = `<div>⏳ Tu as signalé un paiement de <b>${euro(sg.montant)}</b> le ${fmtDate(sg.ts)}.<br><span class="hint">En attente de confirmation par le gestionnaire.</span></div>
     <span class="spacer"></span><button class="small" id="annulSig">Annuler mon signalement</button>`;
+  else if (s<0) return "";
   else if (p) contenu = `<div style="color:var(--ok);font-weight:600">✓ Ta dette est réglée.</div><span class="hint">Paiement de ${euro(p.montant)} confirmé le ${fmtDate(p.ts)}.</span>`;
   else if (s>0) contenu = `<div>Tu as réglé tes ${euro(s)} au gestionnaire ?<br><span class="hint">Préviens-le ici, il confirmera de son côté.</span></div>
     <span class="spacer"></span><button class="ok-outline" id="jaipaye">💶 J'ai payé</button>`;
@@ -507,12 +509,12 @@ function admSoldes(){
   const tot=ms.reduce((s,m)=>s+Math.max(solde(m.id),0),0);
   const recents=db.paiements.slice().sort((a,b)=>b.ts-a.ts).slice(0,10);
   $("#adm").innerHTML=`<div class="panel"><div class="row"><h2 style="margin:0">Soldes et paiements</h2><span class="spacer"></span><b>Total à encaisser : ${euro(tot)}</b></div>
-    <table><thead><tr><th>Membre</th><th class="num">Consommé</th><th class="num">Payé</th><th class="num">Reste dû</th><th></th></tr></thead><tbody>
+    <table><thead><tr><th>Membre</th><th class="num">Consommé</th><th class="num">Payé</th><th class="num">Solde</th><th></th></tr></thead><tbody>
     ${ms.map(m=>{const s=solde(m.id);return `<tr><td>${esc(m.nom)}${m.gestionnaire?' <span class="hint">(gest.)</span>':''}</td><td class="num">${euro(totalConso(m.id))}</td><td class="num">${euro(totalPaye(m.id))}</td>
-      <td class="num" style="font-weight:700;color:${s>0?"var(--warn)":"var(--ok)"}">${euro(s)}</td>
-      <td class="num"><button class="small ok" data-pay="${m.id}">Valider un paiement</button></td></tr>`;}).join("")}
+      <td class="num" style="font-weight:700;color:${s>0?"var(--warn)":"var(--ok)"}">${s<0?"Crédit "+euro(-s):s>0?euro(s)+" dû":"À jour"}</td>
+      <td class="num"><div class="row" style="justify-content:flex-end"><button class="small ok" data-pay="${m.id}">Valider un paiement</button><button class="small" data-cred="${m.id}">💳 Ajouter du crédit</button></div></td></tr>`;}).join("")}
     </tbody></table></div>
-    <div class="panel"><h2>Derniers paiements validés</h2>${recents.length?`<table><tbody>${recents.map(p=>`<tr><td>${fmtDate(p.ts)}</td><td>${esc(nomDe(p.membreId))}</td><td class="num">${euro(p.montant)}</td><td class="num"><button class="small" data-delp="${p.id}">Annuler</button></td></tr>`).join("")}</tbody></table>`:`<p class="hint">Aucun paiement enregistré.</p>`}</div>`;
+    <div class="panel"><h2>Derniers paiements et crédits</h2>${recents.length?`<table><tbody>${recents.map(p=>`<tr><td>${fmtDate(p.ts)}</td><td>${esc(nomDe(p.membreId))}</td><td>${p.credit?'<span class="pill pay">💳 Crédit</span>':'<span class="pill pay">Paiement</span>'}</td><td class="num">${euro(p.montant)}</td><td class="num"><button class="small" data-delp="${p.id}">Annuler</button></td></tr>`).join("")}</tbody></table>`:`<p class="hint">Aucun paiement enregistré.</p>`}</div>`;
   $("#adm").querySelectorAll("[data-pay]").forEach(b=>b.onclick=()=>{
     const m=membre(b.dataset.pay), s=solde(m.id);
     modal(`<h3>Paiement de ${esc(m.nom)}</h3><p class="hint">Reste dû : ${euro(s)}</p>
@@ -522,6 +524,19 @@ function admSoldes(){
         const v=Math.round(parseFloat(el.querySelector("#mt").value.replace(",","."))*100)/100;
         if(!(v>0)) return toast("Montant invalide");
         close(); adminAction("paiement",{membreId:m.id,montant:v},"Paiement de "+euro(v)+" validé"); }; });
+  });
+  $("#adm").querySelectorAll("[data-cred]").forEach(b=>b.onclick=()=>{
+    const m=membre(b.dataset.cred), s=solde(m.id);
+    modal(`<h3>💳 Crédit pour ${esc(m.nom)}</h3>
+      <p class="hint">Argent donné d'avance (par exemple en espèces). ${s>0?"Il remboursera d'abord les "+euro(s)+" dus, le reste devient du crédit.":"Les consommations se déduiront de ce crédit."}</p>
+      <label>Montant reçu (€)</label><input type="number" step="0.01" min="0" inputmode="decimal" id="mt" value="">
+      <div class="row" style="margin-top:8px">${[5,10,20].map(v=>`<button class="small" data-v="${v}">${v} €</button>`).join("")}</div>
+      <div class="row" style="margin-top:14px"><span class="spacer"></span><button data-n>Annuler</button><button class="ok" data-y>Ajouter le crédit</button></div>`,
+      (el,close)=>{ el.querySelectorAll("[data-v]").forEach(x=>x.onclick=()=>{el.querySelector("#mt").value=x.dataset.v;});
+        el.querySelector("[data-n]").onclick=close; el.querySelector("[data-y]").onclick=()=>{
+        const v=Math.round(parseFloat(el.querySelector("#mt").value.replace(",","."))*100)/100;
+        if(!(v>0)) return toast("Montant invalide");
+        close(); adminAction("paiement",{membreId:m.id,montant:v,credit:true},euro(v)+" de crédit ajoutés pour "+m.nom); }; });
   });
   $("#adm").querySelectorAll("[data-delp]").forEach(b=>b.onclick=()=>confirmBox("Annuler ce paiement ?",()=>adminAction("annulerPaiement",{paiementId:b.dataset.delp},"Paiement annulé")));
 }
@@ -543,7 +558,7 @@ function admMois(){
       <span class="spacer"></span><button class="small" id="mail">✉️ Envoyer par mail</button><button class="small" id="csv">Exporter CSV</button><button class="small primary" id="print">Imprimer</button></div>
     <h2>Récapitulatif — ${monthLabel(adminMois)}</h2>
     <table><thead><tr><th>Membre</th>${COL.map(x=>`<th class="num">${esc(x.nom)}</th>`).join("")}<th class="num">Montant du mois</th><th class="num">Payé ce mois</th><th class="num">Solde actuel</th></tr></thead><tbody>
-    ${L.map(l=>`<tr><td>${esc(l.m.nom)}</td>${COL.map(x=>`<td class="num">${l.n[x.k]}</td>`).join("")}<td class="num">${euro(l.montant)}</td><td class="num">${euro(l.paye)}</td><td class="num"><b>${euro(l.solde)}</b></td></tr>`).join("")}
+    ${L.map(l=>`<tr><td>${esc(l.m.nom)}</td>${COL.map(x=>`<td class="num">${l.n[x.k]}</td>`).join("")}<td class="num">${euro(l.montant)}</td><td class="num">${euro(l.paye)}</td><td class="num"><b>${l.solde<0?"Crédit "+euro(-l.solde):euro(l.solde)}</b></td></tr>`).join("")}
     <tr><th>Total</th>${COL.map(x=>`<th class="num">${T.n[x.k]}</th>`).join("")}<th class="num">${euro(T.mt)}</th><th class="num">${euro(T.p)}</th><th></th></tr>
     </tbody></table><p class="hint">Édité le ${new Date().toLocaleString("fr-FR")}</p></div>`;
   $("#mois").onchange=e=>{adminMois=e.target.value;admMois();};
@@ -556,7 +571,7 @@ function admMois(){
   };
   $("#csv").onclick=()=>{
     const n=v=>v.toFixed(2).replace(".",",");
-    const rows=[["Membre",...COL.map(x=>x.nom),"Montant du mois (€)","Payé ce mois (€)","Solde actuel (€)"],
+    const rows=[["Membre",...COL.map(x=>x.nom),"Montant du mois (€)","Payé ce mois (€)","Solde actuel (€, négatif = crédit)"],
       ...L.map(l=>[l.m.nom,...COL.map(x=>l.n[x.k]),n(l.montant),n(l.paye),n(l.solde)]),["Total",...COL.map(x=>T.n[x.k]),n(T.mt),n(T.p),""]];
     const csv="﻿"+rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(";")).join("\r\n");
     download(`popotte-${adminMois}.csv`, csv, "text/csv;charset=utf-8");
