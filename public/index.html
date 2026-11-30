@@ -489,11 +489,13 @@ function renderAdmin(){
   const tabs=[["soldes","Paiements"],["mois","Récap mensuel"],["membres","Membres"],["reglages","Réglages"]];
   app.innerHTML=`<div class="tabs no-print">${tabs.map(([k,l])=>`<button data-t="${k}" class="${adminTab===k?"active":""}">${l}</button>`).join("")}
     <span class="spacer"></span><button class="small" id="logout">Se déconnecter</button></div>
+    ${db.derniereAction?`<div class="panel no-print row" style="padding:10px 16px"><span>Dernière action : <b>${esc(db.derniereAction.libelle)}</b> <span class="hint">(${fmtDate(db.derniereAction.ts)})</span></span><span class="spacer"></span><button class="small" id="undoAdm">↩ Annuler la dernière action</button></div>`:""}
     ${notifSignalements()}
     ${mdpParDefaut?`<div class="panel no-print" style="border-color:var(--warn)"><b>Le mot de passe par défaut est encore actif.</b> Changez-le dans l'onglet Réglages.</div>`:""}
     <div id="adm"></div>`;
   app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{adminTab=b.dataset.t;renderAdmin();});
   $("#logout").onclick=()=>{adminOk=false;jeton=null;go("");};
+  if($("#undoAdm")) $("#undoAdm").onclick=()=>confirmBox(`Annuler « ${esc(db.derniereAction.libelle)} » ?`,()=>action(async()=>{ await api("annulerDerniere",{}); toast("Action annulée"); render(); }));
   app.querySelectorAll("[data-conf]").forEach(b=>b.onclick=()=>{
     const sg=db.signalements.find(x=>x.id===b.dataset.conf); if(!sg) return;
     modal(`<h3>Confirmer le paiement de ${esc(nomDe(sg.membreId))}</h3><p class="hint">Montant signalé : ${euro(sg.montant)}. Corrige-le si tu as reçu une autre somme.</p>
@@ -516,7 +518,8 @@ function notifSignalements(){
       <span class="spacer"></span><button class="small" data-refus="${sg.id}">Refuser</button><button class="small ok" data-conf="${sg.id}">Confirmer</button></li>`;}).join("")}
   </ul></div>`;
 }
-const adminAction = (op, data, msg) => action(async()=>{ await admin(op,data); if(msg) toast(msg); render(); });
+const LIBELLES_OP={basculerGestionnaire:"Changement de gestionnaire",basculerActif:"Membre activé/désactivé",deplacerProduit:"Ordre des articles",renommer:"Renommage d'un membre",refuserSignalement:"Signalement refusé"};
+const adminAction = (op, data, msg) => action(async()=>{ await admin(op,Object.assign({libelle:msg||LIBELLES_OP[op]||op},data)); if(msg) toast(msg); render(); });
 
 function admSoldes(){
   const ms=db.membres.filter(m=>m.actif||solde(m.id)!==0).sort((a,b)=>solde(b.id)-solde(a.id));
@@ -649,7 +652,7 @@ function admReglages(){
     <div class="panel"><h2>Envoi par e-mail</h2>
     <label for="em">Adresses qui reçoivent le récapitulatif (séparées par des virgules)</label><input id="em" type="email" multiple value="${esc((rg.emails||[]).join(", "))}" placeholder="prenom.nom@exemple.fr">
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);margin-top:12px"><input type="checkbox" id="ea" style="width:auto" ${rg.envoiAuto?"checked":""}> Envoyer automatiquement le récapitulatif du mois écoulé, le 1er de chaque mois</label>
-    <p class="hint hidden" id="emNon">⚠️ L'envoi n'est pas encore activé sur le serveur : il manque la clé Brevo dans Netlify (voir LISEZMOI).</p>
+    <p class="hint hidden" id="emNon">⚠️ L'envoi n'est pas encore activé sur le serveur : il manque le compte d'envoi dans Netlify (voir LISEZMOI).</p>
     <div style="margin-top:12px"><button class="primary" id="sem">Enregistrer</button></div></div>
     <div class="panel"><h2>Mot de passe gestionnaire</h2>
     <label>Nouveau mot de passe</label><input type="password" id="np1" autocomplete="new-password">
@@ -659,7 +662,10 @@ function admReglages(){
     <p class="hint">Les données sont enregistrées sur Netlify. Une sauvegarde de temps en temps (par exemple à chaque fin de mois) reste une bonne précaution.</p>
     <div class="row"><button class="primary" id="bk">Télécharger une sauvegarde</button>
     <button class="small" id="lockBtn" type="button">🔒 Verrouiller cette tablette</button>
-    <button class="small" id="rsBtn" type="button">Restaurer une sauvegarde…</button><input type="file" id="rs" accept=".json,application/json" class="hidden"></div></div>`;
+    <button class="small" id="rsBtn" type="button">Restaurer une sauvegarde…</button><input type="file" id="rs" accept=".json,application/json" class="hidden"></div>
+    <h3 style="margin:18px 0 4px">Sauvegardes automatiques</h3>
+    <p class="hint">Une sauvegarde est faite chaque lundi ; les 8 dernières sont gardées.</p>
+    <div id="autoBk" class="hint">Chargement…</div></div>`;
   const A=$("#adm"), lirePrix=v=>parseFloat(String(v).replace(",","."));
   A.querySelectorAll("[data-up]").forEach(b=>b.onclick=()=>adminAction("deplacerProduit",{k:b.dataset.up,sens:-1}));
   A.querySelectorAll("[data-down]").forEach(b=>b.onclick=()=>adminAction("deplacerProduit",{k:b.dataset.down,sens:1}));
@@ -683,6 +689,13 @@ function admReglages(){
     action(async()=>{const d=await api("mdp",{nouveau:a});jeton=d.jeton;mdpParDefaut=false;toast("Mot de passe changé");renderAdmin();});};
   $("#bk").onclick=()=>download(`popotte-sauvegarde-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(db,null,1),"application/json");
   $("#rsBtn").onclick=()=>$("#rs").click();
+  api("sauvegardes").then(d=>{ const el=$("#autoBk"); if(!el) return;
+    if(!d.sauvegardes.length){ el.textContent="Aucune pour l'instant (la première sera faite lundi prochain)."; return; }
+    el.className=""; el.innerHTML=`<table><tbody>${d.sauvegardes.map(k=>`<tr><td>${new Date(k+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</td>
+      <td class="num"><div class="row" style="justify-content:flex-end"><button class="small" data-dl="${k}">Télécharger</button><button class="small" data-rest="${k}">Restaurer</button></div></td></tr>`).join("")}</tbody></table>`;
+    el.querySelectorAll("[data-dl]").forEach(b=>b.onclick=()=>action(async()=>{ const x=await api("sauvegarde?date="+b.dataset.dl); download(`popotte-sauvegarde-${b.dataset.dl}.json`,JSON.stringify(x.donnees,null,1),"application/json"); }));
+    el.querySelectorAll("[data-rest]").forEach(b=>b.onclick=()=>confirmBox(`Remplacer toutes les données actuelles par la sauvegarde du ${esc(b.dataset.rest)} ? (Tu pourras annuler juste après.)`,()=>adminAction("restaurerSauvegarde",{date:b.dataset.rest},"Sauvegarde du "+b.dataset.rest+" restaurée")));
+  }).catch(()=>{ const el=$("#autoBk"); if(el) el.textContent="Impossible de lister les sauvegardes."; });
   $("#lockBtn").onclick=()=>confirmBox("Verrouiller cette tablette ? Il faudra ressaisir le mot de passe de la popotte.",()=>{memoriserAcces(null);afficherVerrou();});
   $("#rs").onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{
     try{const d=JSON.parse(r.result);if(!Array.isArray(d.membres)||!Array.isArray(d.consos))throw 0;

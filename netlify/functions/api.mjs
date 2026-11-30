@@ -168,6 +168,34 @@ function prixValide(v) {
   return r2(n);
 }
 
+// Parties des données touchées par chaque opération du gestionnaire (pour « Annuler la dernière action »).
+const CLES_OP = {
+  paiement: ["paiements"], confirmerSignalement: ["paiements", "signalements"], refuserSignalement: ["signalements"],
+  annulerPaiement: ["paiements"], ajouterMembre: ["membres"], renommer: ["membres"], basculerGestionnaire: ["membres"],
+  basculerActif: ["membres"], prix: ["produits", "prix"], ajouterProduit: ["produits", "prix"], modifierProduit: ["produits", "prix"],
+  basculerProduit: ["produits", "prix"], deplacerProduit: ["produits", "prix"], reglagesEmail: ["reglages"],
+  restaurer: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages"],
+  restaurerSauvegarde: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages"],
+};
+const LISTES_AVEC_ID = ["membres", "paiements", "signalements", "consos"];
+const copie = (x) => JSON.parse(JSON.stringify(x === undefined ? null : x));
+const RESTAURATIONS = ["restaurer", "restaurerSauvegarde"];
+
+// Remet les parties touchées dans leur état d'avant, sans effacer ce que les membres ont ajouté entre-temps.
+function defaire(d, a) {
+  for (const k of a.cles) {
+    const avant = a.avant[k];
+    if (!LISTES_AVEC_ID.includes(k) || a.complet || !Array.isArray(avant)) { d[k] = copie(avant); continue; }
+    const idsAvant = new Set(avant.map((x) => x.id));
+    const ajoutes = new Set((a.idsApres[k] || []).filter((id) => !idsAvant.has(id)));
+    const actuels = (d[k] || []).filter((x) => !ajoutes.has(x.id));
+    const parId = new Map(actuels.map((x) => [x.id, x]));
+    for (const x of avant) parId.set(x.id, copie(x));
+    const ordre = [...avant.map((x) => x.id), ...actuels.map((x) => x.id).filter((id) => !idsAvant.has(id))];
+    d[k] = ordre.map((id) => parId.get(id));
+  }
+}
+
 // Opérations réservées au gestionnaire.
 const OPS_ADMIN = {
   paiement(d, b) {
@@ -237,6 +265,9 @@ const OPS_ADMIN = {
     const i = d.produits.findIndex((x) => x.k === b.k), j = i + (b.sens < 0 ? -1 : 1);
     if (i < 0 || j < 0 || j >= d.produits.length) return;
     [d.produits[i], d.produits[j]] = [d.produits[j], d.produits[i]];
+  },
+  restaurerSauvegarde(d, b) {
+    OPS_ADMIN.restaurer(d, b);
   },
   reglagesEmail(d, b) {
     d.reglages.emails = emailsValides(b.emails);
@@ -396,9 +427,49 @@ export default async (req) => {
           throw new HttpError(400, "Image invalide ou trop lourde.");
         await s.set("avatar/" + body.membreId, img);
       }
+      if (body.op === "restaurerSauvegarde") {
+        const x = await s.get("sauvegardes/" + String(body.date || "").replace(/[^0-9-]/g, ""), { type: "json" });
+        if (!x) throw new HttpError(404, "Sauvegarde introuvable.");
+        body.donnees = x;
+      }
       if (body.op === "retirerAvatar") await s.delete("avatar/" + String(body.membreId || "").replace(/[^a-z0-9]/gi, ""));
-      const { data } = await modifier(s, (d) => op(d, body));
+      const cles = CLES_OP[body.op];
+      let trace = null;
+      const { data } = await modifier(s, (d) => {
+        const avant = cles ? Object.fromEntries(cles.map((k) => [k, copie(d[k])])) : null;
+        op(d, body);
+        if (cles) {
+          trace = { cles, avant, complet: RESTAURATIONS.includes(body.op),
+            idsApres: Object.fromEntries(cles.filter((k) => LISTES_AVEC_ID.includes(k)).map((k) => [k, (d[k] || []).map((x) => x.id)])) };
+          d.derniereAction = { libelle: String(body.libelle || body.op).slice(0, 120), ts: Date.now() };
+        } else delete d.derniereAction;
+      });
+      if (trace) await s.setJSON("annuler", { ...trace, ts: data.derniereAction.ts });
       return json({ etat: data });
+    }
+
+    if (route === "annulerDerniere" && req.method === "POST") {
+      const a = await s.get("annuler", { type: "json" });
+      const { data } = await modifier(s, (d) => {
+        if (!a || !d.derniereAction || d.derniereAction.ts !== a.ts) throw new HttpError(400, "Rien à annuler.");
+        defaire(d, a);
+        migrer(d);
+        delete d.derniereAction;
+      });
+      await s.delete("annuler");
+      return json({ etat: data });
+    }
+
+    // Sauvegardes automatiques (une par semaine, les 8 dernières sont gardées).
+    if (route === "sauvegardes" && req.method === "GET") {
+      const { blobs } = await s.list({ prefix: "sauvegardes/" });
+      return json({ sauvegardes: blobs.map((b) => b.key.slice("sauvegardes/".length)).sort().reverse() });
+    }
+    if (route === "sauvegarde" && req.method === "GET") {
+      const cle = String(new URL(req.url).searchParams.get("date") || "").replace(/[^0-9-]/g, "");
+      const x = await s.get("sauvegardes/" + cle, { type: "json" });
+      if (!x) throw new HttpError(404, "Sauvegarde introuvable.");
+      return json({ donnees: x });
     }
 
     throw new HttpError(404, "Route inconnue.");

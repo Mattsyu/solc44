@@ -1,4 +1,7 @@
 // Récapitulatif mensuel des consommations et envoi par e-mail (Brevo).
+// Deux façons d'envoyer (variables d'environnement Netlify) :
+//  - un compte Gmail dédié : GMAIL_USER + GMAIL_APP_PASSWORD (mot de passe d'application) ;
+//  - ou Brevo : BREVO_API_KEY + EMAIL_FROM.
 // Utilisé par la fonction /api (bouton « Envoyer par mail ») et par l'envoi automatique du 1er du mois.
 
 const PRODUITS_DEFAUT = [
@@ -71,13 +74,30 @@ ${lignes.map((l) => `<tr><td ${tdl}>${esc(l.nom)}</td>${l.n.map((v) => `<td ${td
   return { csv, html, sujet: `Popotte café — récapitulatif ${libelleMois(mk)}`, nomFichier: `popotte-${mk}.csv` };
 }
 
-export const emailPret = () => !!(process.env.BREVO_API_KEY && process.env.EMAIL_FROM);
+const gmailPret = () => !!(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD);
+const brevoPret = () => !!(process.env.BREVO_API_KEY && process.env.EMAIL_FROM);
+export const emailPret = () => gmailPret() || brevoPret();
 
 export async function envoyerRecap(data, mk, destinataires) {
-  if (!emailPret()) throw new Error("L'envoi d'e-mails n'est pas encore configuré sur Netlify (BREVO_API_KEY et EMAIL_FROM).");
+  if (!emailPret()) throw new Error("L'envoi d'e-mails n'est pas encore configuré sur Netlify (voir LISEZMOI).");
   const to = (destinataires || []).filter(Boolean);
   if (!to.length) throw new Error("Aucune adresse de destination enregistrée.");
   const r = construireRecap(data, mk);
+  if (gmailPret()) {
+    const { default: nodemailer } = await import("nodemailer");
+    const t = nodemailer.createTransport({ service: "gmail", auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD.replace(/\s+/g, "") } });
+    try {
+      await t.sendMail({
+        from: { name: "Popotte café", address: process.env.GMAIL_USER },
+        to, subject: r.sujet, html: r.html,
+        attachments: [{ filename: r.nomFichier, content: r.csv, contentType: "text/csv; charset=utf-8" }],
+      });
+    } catch (e) {
+      console.error("Gmail", e && e.message);
+      throw new Error("Gmail a refusé l'envoi. Vérifiez l'adresse Gmail et le mot de passe d'application dans Netlify.");
+    }
+    return to;
+  }
   const res = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { "api-key": process.env.BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },

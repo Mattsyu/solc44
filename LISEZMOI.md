@@ -58,18 +58,30 @@ Sans installation, le bouton ⛶ en haut à droite passe aussi la page en plein 
 
 Dans Gestionnaire > Réglages > Articles : ajouter un article (emoji, nom, prix), le modifier, changer l'ordre des boutons ou le retirer. Un article retiré disparaît des boutons mais reste dans l'historique et les récapitulatifs.
 
-## Envoi du récapitulatif par e-mail (Brevo, gratuit)
+## Envoi du récapitulatif par e-mail
 
-1. Créer un compte sur https://www.brevo.com et valider son adresse e-mail (elle sert d'expéditeur).
-2. Dans Brevo : menu « SMTP & API » > onglet « Clés API » > « Générer une nouvelle clé ». Copier la clé.
-3. Dans Netlify : Project configuration > Environment variables > Add a variable :
-   - `BREVO_API_KEY` = la clé Brevo (garder la case « Contains secret values » cochée) ;
-   - `EMAIL_FROM` = l'adresse validée dans Brevo.
-4. Netlify > Deploys > Trigger deploy > Deploy project, pour que les variables soient prises en compte.
-5. Dans la popotte : Gestionnaire > Réglages > Envoi par e-mail, saisir la ou les adresses de destination.
+### Solution conseillée : un compte Gmail dédié à la popotte
+
+1. Créer un compte Gmail neutre, par exemple « popotte.solc44@gmail.com ».
+2. Sur ce compte, activer la validation en deux étapes : https://myaccount.google.com/signinoptions/twosv
+3. Créer un mot de passe d'application : https://myaccount.google.com/apppasswords (nom : « Popotte »). Google affiche 16 lettres : les copier.
+4. Dans Netlify : Project configuration > Environment variables > Add a variable :
+   - `GMAIL_USER` = l'adresse Gmail de la popotte ;
+   - `GMAIL_APP_PASSWORD` = les 16 lettres (garder la case « Contains secret values » cochée).
+5. Netlify > Deploys > Trigger deploy > Deploy project, pour que les variables soient prises en compte.
+6. Dans la popotte : Gestionnaire > Réglages > Envoi par e-mail, saisir les deux adresses de destination.
+
+### Autre solution : Brevo
+
+Variables `BREVO_API_KEY` (clé API Brevo) et `EMAIL_FROM` (adresse validée dans Brevo) à la place des deux variables Gmail.
 
 Ensuite : bouton « ✉️ Envoyer par mail » dans le Récap mensuel, et envoi automatique du mois écoulé le 1er de chaque mois vers 8 h (fonction `netlify/functions/recap-mensuel.mjs`).
 
 ## Crédit (argent donné d'avance)
 
 Gestionnaire > Paiements > « 💳 Ajouter du crédit » : le montant rembourse d'abord ce qui est dû, le reste devient du crédit. Les consommations se déduisent du crédit ; la tuile du membre affiche « Crédit X € ». Pratique pour un visiteur de passage qui paie en espèces (l'ajouter d'abord dans Membres).
+
+## Sauvegardes automatiques et annulation
+
+- Chaque lundi vers 4 h, une sauvegarde complète est faite (fonction `netlify/functions/sauvegarde-hebdo.mjs`). Les 8 dernières sont gardées et apparaissent dans Gestionnaire > Réglages > Sauvegarde, avec « Télécharger » et « Restaurer ».
+- Dans l'espace Gestionnaire, un bandeau affiche la dernière action (paiement, crédit, article, membre, restauration…) avec « ↩ Annuler la dernière action ». Les consommations ajoutées entre-temps par les membres sont conservées.
