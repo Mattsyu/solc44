@@ -33,6 +33,7 @@ button.primary{background:var(--brand);color:var(--brand-ink)}
 button.ghost{background:transparent;border:1px solid currentColor;color:inherit}
 button.ok{background:var(--ok);color:#fff}
 button.danger{background:var(--danger);color:#fff}
+.rappel{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--danger);color:#fff;font-size:17px;line-height:1.35}
 button.small{padding:8px 12px;font-size:14px;border-radius:10px}
 input,select{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);width:100%}
 label{display:block;font-size:14px;color:var(--muted);margin:10px 0 4px}
@@ -298,7 +299,6 @@ function render(){
   document.body.classList.remove("accueil");
   if (!db || verrouille) return;
   const h=location.hash.slice(1);
-  $("#hdrSub").textContent = PRODUITS.map(x=>`${x.nom} ${euro(x.prix)}`).join(" · ");
   const nb=(db.signalements||[]).length;
   $("#btnAdmin").innerHTML = "Gestionnaire"+(nb?`<span class="badge" title="Paiements signalés à confirmer">${nb}</span>`:"");
   if (h.startsWith("m/")) return renderMembre(h.slice(2));
@@ -414,6 +414,12 @@ window.addEventListener("resize",()=>{ if(document.body.classList.contains("accu
 if("serviceWorker" in navigator){ window.addEventListener("load",()=>{ navigator.serviceWorker.register("/sw.js").catch(()=>{}); }); }
 
 /* ---------- Compte membre ---------- */
+// Rappel en rouge sur le profil quand la somme due dépasse ce montant (en euros).
+const SEUIL_RAPPEL=20;
+function gestionnairesTxt(){
+  const g=db.membres.filter(x=>x.gestionnaire&&x.actif!==false).map(x=>esc(x.nom));
+  return g.length?"auprès de "+g.join(" ou "):"auprès du gestionnaire";
+}
 function renderMembre(id){
   if(!retourT) planifierRetour(RETOUR_INACTIF_MS);
   const m=membre(id); if(!m) return go("");
@@ -427,6 +433,7 @@ function renderMembre(id){
   app.innerHTML = `
     <div class="panel">
       <div class="row"><h2 style="margin:0">${esc(m.nom)}</h2><span class="spacer"></span><button class="small" id="back">← Retour</button></div>
+      ${s>SEUIL_RAPPEL?`<div class="rappel">⚠️ <b>Pense à payer !</b> Tu dois ${euro(s)}, au-delà de ${euro(SEUIL_RAPPEL)}. Merci de régler ${gestionnairesTxt()}.</div>`:""}
       <div class="big-actions">
         ${PRODUITS.map(x=>`<button style="background:${x.couleur}" data-add="${x.k}">${esc(x.emoji||"")} + ${esc(x.nom)}<small>${euro(x.prix)}</small></button>`).join("")}
       </div>
