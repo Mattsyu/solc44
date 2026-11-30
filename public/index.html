@@ -243,6 +243,19 @@ function confirmBox(msg, onYes){
 }
 
 let adminOk=false, adminTab="soldes", adminMois=monthKey(Date.now()), idleT;
+// Retour automatique à l'accueil depuis la page d'un membre : 10 s sans toucher l'écran, 3 s après un ajout.
+const RETOUR_INACTIF_MS=10000, RETOUR_APRES_AJOUT_MS=3000;
+let retourT=null;
+function planifierRetour(ms){
+  clearTimeout(retourT);
+  retourT=setTimeout(function verifier(){
+    retourT=null;
+    if(!location.hash.startsWith("#m/")) return;
+    if(document.querySelector(".modal-bg")||occupe){ retourT=setTimeout(verifier,RETOUR_INACTIF_MS); return; } // fenêtre ouverte : on attend
+    go("");
+  }, ms);
+}
+["click","touchstart","keydown","input"].forEach(ev=>document.addEventListener(ev,()=>{ if(location.hash.startsWith("#m/")) planifierRetour(RETOUR_INACTIF_MS); },{passive:true,capture:true}));
 function resetIdle(){ clearTimeout(idleT); idleT=setTimeout(()=>{ adminOk=false; jeton=null; if(location.hash!=="") go(""); }, 3*60*1000); }
 ["click","touchstart","keydown"].forEach(ev=>document.addEventListener(ev,resetIdle,{passive:true}));
 
@@ -394,6 +407,7 @@ if("serviceWorker" in navigator){ window.addEventListener("load",()=>{ navigator
 
 /* ---------- Compte membre ---------- */
 function renderMembre(id){
+  if(!retourT) planifierRetour(RETOUR_INACTIF_MS);
   const m=membre(id); if(!m) return go("");
   const s=solde(id), mk=monthKey(Date.now()), st=moisStats(id,mk);
   const hist=[
@@ -422,7 +436,7 @@ function renderMembre(id){
       ${hist.length?`<table><tbody>${hist.map(x=>`<tr><td>${fmtDate(x.ts)}</td><td>${x.k==="c"?`<span class="pill" style="color:${P[x.type]?P[x.type].couleur:"inherit"};border:1px solid currentColor">${esc((P[x.type]&&P[x.type].emoji)||"")} ${esc(nomProduit(x.type))}</span>`:`<span class="pill pay">${x.credit?"💳 Crédit ajouté":"Paiement"}</span>`}</td><td class="num">${x.k==="c"?euro(x.prix):"+ "+euro(x.montant)}</td></tr>`).join("")}</tbody></table>`:`<p class="hint">Aucun mouvement pour l'instant.</p>`}
     </div>`;
   $("#back").onclick=()=>go("");
-  const add=type=>action(async()=>{ await api("conso",{membreId:id,type}); toast((P[type].emoji||"")+" +1 "+P[type].nom+" pour "+m.nom); renderMembre(id); });
+  const add=type=>action(async()=>{ await api("conso",{membreId:id,type}); toast((P[type].emoji||"")+" +1 "+P[type].nom+" pour "+m.nom); renderMembre(id); planifierRetour(RETOUR_APRES_AJOUT_MS); });
   app.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>add(b.dataset.add));
   if($("#jaipaye")) $("#jaipaye").addEventListener("click",()=>{
     modal(`<h3>Signaler un paiement</h3><p>Le gestionnaire recevra une notification et confirmera quand il aura bien reçu l'argent.</p>
@@ -531,8 +545,13 @@ function admSoldes(){
       <p class="hint">Argent donné d'avance (par exemple en espèces). ${s>0?"Il remboursera d'abord les "+euro(s)+" dus, le reste devient du crédit.":"Les consommations se déduiront de ce crédit."}</p>
       <label>Montant reçu (€)</label><input type="number" step="0.01" min="0" inputmode="decimal" id="mt" value="">
       <div class="row" style="margin-top:8px">${[5,10,20].map(v=>`<button class="small" data-v="${v}">${v} €</button>`).join("")}</div>
+      <div class="row" style="margin-top:6px"><span class="hint">Pièces :</span>${[0.1,0.2,0.5,1,2].map(v=>`<button class="small" data-plus="${v}">+ ${euro(v)}</button>`).join("")}<button class="small" data-zero>Effacer</button></div>
+      <p class="hint">Tu peux aussi taper n'importe quel montant dans la case.</p>
       <div class="row" style="margin-top:14px"><span class="spacer"></span><button data-n>Annuler</button><button class="ok" data-y>Ajouter le crédit</button></div>`,
-      (el,close)=>{ el.querySelectorAll("[data-v]").forEach(x=>x.onclick=()=>{el.querySelector("#mt").value=x.dataset.v;});
+      (el,close)=>{ const mt=el.querySelector("#mt");
+        el.querySelectorAll("[data-v]").forEach(x=>x.onclick=()=>{mt.value=x.dataset.v;});
+        el.querySelectorAll("[data-plus]").forEach(x=>x.onclick=()=>{const cur=parseFloat(String(mt.value).replace(",","."))||0; mt.value=(Math.round((cur+parseFloat(x.dataset.plus))*100)/100).toFixed(2);});
+        el.querySelector("[data-zero]").onclick=()=>{mt.value="";};
         el.querySelector("[data-n]").onclick=close; el.querySelector("[data-y]").onclick=()=>{
         const v=Math.round(parseFloat(el.querySelector("#mt").value.replace(",","."))*100)/100;
         if(!(v>0)) return toast("Montant invalide");
