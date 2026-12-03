@@ -282,6 +282,11 @@ const OPS_ADMIN = {
     d.reglages.emails = emailsValides(b.emails);
     d.reglages.envoiAuto = !!b.envoiAuto;
     if (b.envoiMembres !== undefined) d.reglages.envoiMembres = !!b.envoiMembres;
+    if (b.iban !== undefined) {
+      const iban = String(b.iban || "").replace(/\s+/g, "").toUpperCase();
+      if (iban && !/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(iban)) throw new HttpError(400, "IBAN invalide.");
+      d.reglages.iban = iban;
+    }
   },
   emailMembre(d, b) {
     const m = trouverMembre(d, b.membreId);

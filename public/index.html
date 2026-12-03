@@ -716,6 +716,7 @@ function admReglages(){
     <label for="em">Adresses qui reçoivent le récapitulatif (séparées par des virgules)</label><input id="em" type="email" multiple value="${esc((rg.emails||[]).join(", "))}" placeholder="prenom.nom@exemple.fr">
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);margin-top:12px"><input type="checkbox" id="ea" style="width:auto" ${rg.envoiAuto?"checked":""}> Envoyer automatiquement le récapitulatif du mois écoulé, le 1er de chaque mois</label>
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);margin-top:8px"><input type="checkbox" id="em2" style="width:auto" ${rg.envoiMembres!==false?"checked":""}> Envoyer aussi à chaque membre son relevé personnel le 1er du mois (adresses dans l'onglet Membres)</label>
+    <label for="ib" style="margin-top:12px">IBAN pour les virements (ajouté au relevé de ceux qui doivent de l'argent)</label><input id="ib" value="${esc(rg.iban||"")}" placeholder="FR76 …" autocomplete="off" spellcheck="false">
     <p class="hint hidden" id="emNon">⚠️ L'envoi n'est pas encore activé sur le serveur : il manque le compte d'envoi dans Netlify (voir LISEZMOI).</p>
     <div style="margin-top:12px"><button class="primary" id="sem">Enregistrer</button></div>
     <label for="et" style="margin-top:16px">Tester l'envoi (reçoit le récapitulatif du mois en cours, rien n'est enregistré)</label>
@@ -749,7 +750,7 @@ function admReglages(){
   $("#fp").onsubmit=e=>{e.preventDefault();const nom=$("#pn").value.trim(), prix=lirePrix($("#pp").value);
     if(!nom) return toast("Donne un nom à l'article"); if(!(prix>=0)) return toast("Indique le prix");
     adminAction("ajouterProduit",{nom,emoji:$("#pe").value,prix,cat:$("#pc").value},nom+" ajouté");};
-  $("#sem").onclick=()=>adminAction("reglagesEmail",{emails:$("#em").value,envoiAuto:$("#ea").checked,envoiMembres:$("#em2").checked},"Réglages e-mail enregistrés");
+  $("#sem").onclick=()=>adminAction("reglagesEmail",{emails:$("#em").value,envoiAuto:$("#ea").checked,envoiMembres:$("#em2").checked,iban:$("#ib").value},"Réglages e-mail enregistrés");
   $("#set").onclick=()=>{ const to=$("#et").value.trim(); if(!to){ toast("Indique une adresse"); return; }
     action(async()=>{ const d=await api("envoyerTest",{to:to}); toast("✉️ Test envoyé à "+d.envoyeA.join(", ")); }); };
   api("info").then(d=>{ if(!d.emailPret && $("#emNon")) $("#emNon").classList.remove("hidden"); }).catch(()=>{});

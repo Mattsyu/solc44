@@ -180,7 +180,12 @@ export function construireReleve(data, m, mk, maintenant = Date.now()) {
   if (ps.length) for (const p of ps) L.push(`  - ${fmtJour.format(new Date(p.ts))} : ${p.credit ? "crédit ajouté" : "paiement"} de ${euro(p.montant)}`);
   else L.push("  Aucun.");
   L.push("", `TON SOLDE AU ${fmtDateLongue.format(new Date(maintenant)).toUpperCase()}`);
-  if (solde > 0) L.push(`  Reste à payer : ${euro(solde)}`, "", `Pour régler, donne l'argent à ${gest}, puis appuie sur « J'ai payé » sur la tablette.`);
+  const iban = ((data.reglages && data.reglages.iban) || "").replace(/\s+/g, "").replace(/(.{4})/g, "$1 ").trim();
+  if (solde > 0) {
+    L.push(`  Reste à payer : ${euro(solde)}`, "", "POUR PAYER");
+    if (iban) L.push(`  - Par virement : IBAN ${iban}`, `    (indique « Popotte ${m.nom} » dans le libellé)`);
+    L.push(`  - ${iban ? "Ou en" : "En"} espèces : donne l'argent à ${gest}.`, "", "Une fois payé, appuie sur « J'ai payé » sur la tablette.");
+  }
   else if (solde < 0) L.push(`  Crédit restant : ${euro(-solde)}`, "", "Tes prochaines consommations seront déduites de ce crédit.");
   else L.push("  Tu es à jour. Merci !");
   L.push("", "Bonne journée,", "La popotte café", "", "--", `Message automatique envoyé le 1er de chaque mois. Pour toute question, adresse-toi à ${gest}.`);
