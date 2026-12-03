@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="/icone-192.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Popotte café</title>
+<title>Popotte SOLC 44</title>
 <style>
 :root{
   --bg:#f6f1ea; --card:#fff; --ink:#2a1e17; --muted:#7a6a5e; --line:#e4d9cc;
@@ -25,6 +25,8 @@
 html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;background:var(--brand);color:var(--brand-ink);position:sticky;top:0;z-index:5}
 header h1{margin:0;font-size:22px;letter-spacing:.3px}
+header h1.titre{display:flex;align-items:center;gap:12px}
+header .ecusson{height:46px;width:auto;flex:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))}
 header .sub{font-size:13px;opacity:.85}
 main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
 button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:12px 18px;background:var(--line);color:var(--ink)}
@@ -47,7 +49,7 @@ label{display:block;font-size:14px;color:var(--muted);margin:10px 0 4px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px;margin-bottom:16px}
 .panel h2{margin:0 0 12px;font-size:20px}
 .big-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin:16px 0}
-.big-actions button{padding:30px 10px;font-size:24px;font-weight:700;border-radius:20px;color:#fff;display:flex;flex-direction:column;align-items:center;gap:6px}
+.big-actions button{padding:30px 10px;font-size:clamp(16px,3vw,24px);font-weight:700;border-radius:20px;color:#fff;display:flex;flex-direction:column;align-items:center;gap:6px}
 .big-actions .cafe{background:var(--cafe)} .big-actions .eau{background:var(--eau)} .big-actions .soft{background:var(--soft)}
 .big-actions small{font-size:16px;font-weight:500;opacity:.9}
 .modal .big-actions.choix{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0 4px}
@@ -106,7 +108,7 @@ body.accueil #app{flex:1;min-height:0;display:flex;flex-direction:column}
 }
 @media (min-width:900px) and (min-height:650px){ .home .member .meta{display:block;font-size:12px} }
 @media (max-width:599px){
-  header{padding:8px 12px} header h1{font-size:18px} header .sub{font-size:11px}
+  header{padding:8px 12px} header h1{font-size:18px} header .ecusson{height:34px} header .sub{font-size:11px}
   header button.small{padding:6px 9px;font-size:13px}
 }
 .member .due.wait{color:var(--warn);font-size:18px}
@@ -140,7 +142,7 @@ body.accueil .home-title{margin:0 0 6px;font-size:14px}
 <body>
 <header>
   <div>
-    <h1>☕ Popotte café</h1>
+    <h1 class="titre"><img src="/ecusson-pays-de-la-loire.png" alt="" class="ecusson">Popotte SOLC 44<img src="/ecusson-solc44.png" alt="" class="ecusson"></h1>
     <div class="sub" id="hdrSub"></div>
   </div>
   <div class="row no-print">
