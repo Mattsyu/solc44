@@ -10,6 +10,29 @@ const PRODUITS_DEFAUT = [
   { k: "soft", nom: "Soft", emoji: "🥤" },
 ];
 
+// Nouvelle carte (décembre 2026), appliquée une seule fois :
+// « Eau » et « Soft » deviennent « Eau » et « Soda » dans la catégorie Boissons (mêmes prix),
+// et la catégorie Gourmandises est créée. Les clés sont fixes pour que le résultat soit
+// identique tant que les données n'ont pas encore été réenregistrées.
+const BOISSONS = "🥤 Boissons", GOURMANDISES = "🍫 Gourmandises";
+const NOUVELLES_GOURMANDISES = [
+  { k: "kitkat", nom: "KitKat", emoji: "🍫", prix: 0.5 },
+  { k: "mms", nom: "M&M's", emoji: "🍬", prix: 0.5 },
+  { k: "balisto", nom: "Balisto", emoji: "🍪", prix: 0.4 },
+  { k: "barre", nom: "Barre énergétique", emoji: "⚡", prix: 0.5 },
+  { k: "bueno", nom: "Kinder Bueno", emoji: "🍫", prix: 1 },
+];
+function carteDecembre2026(data) {
+  data.versionCarte ||= 0;
+  if (data.versionCarte >= 1) return;
+  const eau = data.produits.find((p) => p.k === "eau"), soft = data.produits.find((p) => p.k === "soft");
+  if (eau) Object.assign(eau, { nom: "Eau", emoji: "💧", cat: BOISSONS });
+  if (soft) Object.assign(soft, { nom: "Soda", emoji: "🥤", cat: BOISSONS });
+  for (const g of NOUVELLES_GOURMANDISES)
+    if (!data.produits.some((p) => p.k === g.k)) data.produits.push({ ...g, cat: GOURMANDISES, actif: true });
+  data.versionCarte = 1;
+}
+
 // Complète les anciennes données (avant la liste de produits modifiable).
 export function migrer(data) {
   data.signalements ||= [];
@@ -19,6 +42,7 @@ export function migrer(data) {
     const prix = data.prix || {};
     data.produits = PRODUITS_DEFAUT.filter((p) => typeof prix[p.k] === "number").map((p) => ({ ...p, prix: prix[p.k], actif: true }));
   }
+  carteDecembre2026(data);
   data.prix = Object.fromEntries(data.produits.map((p) => [p.k, p.prix]));
   return data;
 }

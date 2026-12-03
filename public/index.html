@@ -50,6 +50,8 @@ label{display:block;font-size:14px;color:var(--muted);margin:10px 0 4px}
 .big-actions button{padding:30px 10px;font-size:24px;font-weight:700;border-radius:20px;color:#fff;display:flex;flex-direction:column;align-items:center;gap:6px}
 .big-actions .cafe{background:var(--cafe)} .big-actions .eau{background:var(--eau)} .big-actions .soft{background:var(--soft)}
 .big-actions small{font-size:16px;font-weight:500;opacity:.9}
+.modal .big-actions.choix{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0 4px}
+.modal .big-actions.choix button{padding:20px 8px;font-size:21px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .stat{background:var(--bg);border-radius:12px;padding:14px}
 .stat .v{font-size:28px;font-weight:700}
@@ -172,6 +174,22 @@ function majProduits(){
   PRODUITS=l.filter(x=>x.actif).map(x=>P[x.k]);
 }
 const nomProduit = k => P[k]?P[k].nom:k;
+// Regroupe les articles proposés par catégorie, dans l'ordre de la liste.
+// Un article sans catégorie, ou seul dans sa catégorie, garde son propre bouton.
+function groupesProduits(){
+  const g=[], parCat={};
+  PRODUITS.forEach(x=>{ const c=(x.cat||"").trim();
+    if(!c){ g.push({cat:"",items:[x]}); return; }
+    if(!parCat[c]){ parCat[c]={cat:c,items:[]}; g.push(parCat[c]); }
+    parCat[c].items.push(x); });
+  return g;
+}
+const boutonProduit = x => `<button style="background:${x.couleur}" data-add="${x.k}">${esc(x.emoji||"")} + ${esc(x.nom)}<small>${euro(x.prix)}</small></button>`;
+function boutonGroupe(gr,i){
+  if(gr.items.length===1) return boutonProduit(gr.items[0]);
+  const pmin=Math.min.apply(null,gr.items.map(x=>x.prix)), pmax=Math.max.apply(null,gr.items.map(x=>x.prix));
+  return `<button style="background:${gr.items[0].couleur}" data-grp="${i}">${esc(gr.cat)}<small>${pmin===pmax?euro(pmin):euro(pmin)+" à "+euro(pmax)}</small></button>`;
+}
 const fmtDate = ts => new Date(ts).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
 
 /* ---------- Échanges avec le serveur ---------- */
@@ -423,7 +441,7 @@ function gestionnairesTxt(){
 function renderMembre(id){
   if(!retourT) planifierRetour(RETOUR_INACTIF_MS);
   const m=membre(id); if(!m) return go("");
-  const s=solde(id), mk=monthKey(Date.now()), st=moisStats(id,mk);
+  const s=solde(id), mk=monthKey(Date.now()), st=moisStats(id,mk), groupes=groupesProduits();
   const hist=[
     ...db.consos.filter(c=>c.membreId===id).map(c=>Object.assign({},c,{k:"c"})),
     ...db.paiements.filter(p=>p.membreId===id).map(p=>Object.assign({},p,{k:"p"}))
@@ -435,12 +453,12 @@ function renderMembre(id){
       <div class="row"><h2 style="margin:0">${esc(m.nom)}</h2><span class="spacer"></span><button class="small" id="back">← Retour</button></div>
       ${s>SEUIL_RAPPEL?`<div class="rappel">⚠️ <b>Pense à payer !</b> Tu dois ${euro(s)}, au-delà de ${euro(SEUIL_RAPPEL)}. Merci de régler ${gestionnairesTxt()}.</div>`:""}
       <div class="big-actions">
-        ${PRODUITS.map(x=>`<button style="background:${x.couleur}" data-add="${x.k}">${esc(x.emoji||"")} + ${esc(x.nom)}<small>${euro(x.prix)}</small></button>`).join("")}
+        ${groupes.map(boutonGroupe).join("")}
       </div>
       <div class="stats">
         <div class="stat"><div class="v" style="color:${s>0?"var(--warn)":"var(--ok)"}">${euro(Math.abs(s))}</div><div class="l">${s<0?"💳 Crédit restant"+(PRODUITS[0]&&PRODUITS[0].prix>0?` : environ ${Math.floor(-s/PRODUITS[0].prix+1e-9)} × ${esc(PRODUITS[0].nom.toLowerCase())}`:""):"Reste à payer"}</div></div>
         <div class="stat"><div class="v">${euro(st.montant)}</div><div class="l">Consommé en ${monthLabel(mk)}</div></div>
-        ${PRODUITS.map(x=>`<div class="stat"><div class="v">${st.n[x.k]}</div><div class="l">${esc(x.nom)} ce mois</div></div>`).join("")}
+        ${groupes.map(gr=>`<div class="stat"><div class="v">${gr.items.reduce((t,x)=>t+st.n[x.k],0)}</div><div class="l">${esc(gr.cat?gr.cat.replace(/^[^\wÀ-ÿ]+/,""):gr.items[0].nom)} ce mois</div></div>`).join("")}
         <div class="stat"><div class="v">${euro(totalConso(id))}</div><div class="l">Total consommé depuis le début</div></div>
       </div>
       ${annulable?`<div class="row" style="margin-top:14px"><button class="small" id="undo">↩ Annuler mon dernier ajout (${esc(nomProduit(last.type)).toLowerCase()} de ${fmtDate(last.ts)})</button></div>`:""}
@@ -453,6 +471,11 @@ function renderMembre(id){
   $("#back").onclick=()=>go("");
   const add=type=>action(async()=>{ await api("conso",{membreId:id,type}); toast((P[type].emoji||"")+" +1 "+P[type].nom+" pour "+m.nom); renderMembre(id); planifierRetour(RETOUR_APRES_AJOUT_MS); });
   app.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>add(b.dataset.add));
+  app.querySelectorAll("[data-grp]").forEach(b=>b.onclick=()=>{ const gr=groupes[+b.dataset.grp];
+    modal(`<div class="row"><h3 style="margin:0">${esc(gr.cat)}</h3><span class="spacer"></span><button class="small" data-n>✕</button></div>
+      <div class="big-actions choix">${gr.items.map(boutonProduit).join("")}</div>`,
+      (el,close)=>{ el.querySelector("[data-n]").onclick=close;
+        el.querySelectorAll("[data-add]").forEach(x=>x.onclick=()=>{ close(); add(x.dataset.add); }); }); });
   if($("#jaipaye")) $("#jaipaye").addEventListener("click",()=>{
     modal(`<h3>Signaler un paiement</h3><p>Le gestionnaire recevra une notification et confirmera quand il aura bien reçu l'argent.</p>
       <label>Montant payé (€)</label><input type="number" step="0.01" min="0" inputmode="decimal" id="mt" value="${Math.max(s,0).toFixed(2)}">
@@ -675,17 +698,20 @@ function admMembres(){
 
 function admReglages(){
   const tousProd=(db.produits||[]), rg=db.reglages||{emails:[],envoiAuto:true};
+  const cats=tousProd.map(x=>x.cat||"").filter((c,i,a)=>c&&a.indexOf(c)===i);
   $("#adm").innerHTML=`<div class="panel"><h2>Articles</h2>
     <table><tbody>${tousProd.map((x,i)=>`<tr${x.actif?"":' style="opacity:.55"'}>
-      <td style="font-size:22px;width:40px">${esc(x.emoji||"")}</td><td><b>${esc(x.nom)}</b>${x.actif?"":' <span class="hint">(retiré)</span>'}</td><td class="num">${euro(x.prix)}</td>
+      <td style="font-size:22px;width:40px">${esc(x.emoji||"")}</td><td><b>${esc(x.nom)}</b>${x.cat?` <span class="hint">· ${esc(x.cat)}</span>`:""}${x.actif?"":' <span class="hint">(retiré)</span>'}</td><td class="num">${euro(x.prix)}</td>
       <td class="num"><div class="row" style="justify-content:flex-end">
         <button class="small" data-up="${x.k}" ${i===0?"disabled":""} aria-label="Monter">↑</button><button class="small" data-down="${x.k}" ${i===tousProd.length-1?"disabled":""} aria-label="Descendre">↓</button>
         <button class="small" data-edit="${x.k}">Modifier</button>
         <button class="small ${x.actif?"danger":""}" data-tog="${x.k}">${x.actif?"Retirer":"Remettre"}</button></div></td></tr>`).join("")}</tbody></table>
     <h3 style="margin:18px 0 4px">Ajouter un article</h3>
     <form id="fp" class="row"><input id="pe" placeholder="Emoji (ex. 🍫)" style="width:130px"><input id="pn" placeholder="Nom (ex. Barre chocolat)" style="flex:1;min-width:180px">
-      <input id="pp" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Prix €" style="width:110px"><button class="primary">Ajouter</button></form>
-    <p class="hint">Un nouveau prix ne s'applique qu'aux consommations ajoutées après le changement. Un article retiré disparaît des boutons, mais son historique est conservé.</p></div>
+      <input id="pp" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Prix €" style="width:110px">
+      <input id="pc" list="cats" placeholder="Catégorie (facultatif)" style="width:200px"><button class="primary">Ajouter</button></form>
+    <datalist id="cats">${cats.map(c=>`<option value="${esc(c)}">`).join("")}</datalist>
+    <p class="hint">Les articles d'une même catégorie (ex. « 🍫 Gourmandises ») sont regroupés derrière un seul bouton sur la page du membre. Un nouveau prix ne s'applique qu'aux consommations ajoutées après le changement. Un article retiré disparaît des boutons, mais son historique est conservé.</p></div>
     <div class="panel"><h2>Envoi par e-mail</h2>
     <label for="em">Adresses qui reçoivent le récapitulatif (séparées par des virgules)</label><input id="em" type="email" multiple value="${esc((rg.emails||[]).join(", "))}" placeholder="prenom.nom@exemple.fr">
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);margin-top:12px"><input type="checkbox" id="ea" style="width:auto" ${rg.envoiAuto?"checked":""}> Envoyer automatiquement le récapitulatif du mois écoulé, le 1er de chaque mois</label>
@@ -714,14 +740,15 @@ function admReglages(){
   A.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>{const x=P[b.dataset.edit];
     modal(`<h3>Modifier l'article</h3><label>Emoji</label><input id="me" value="${esc(x.emoji||"")}"><label>Nom</label><input id="mn" value="${esc(x.nom)}">
       <label>Prix (€)</label><input id="mp" type="number" step="0.01" min="0" inputmode="decimal" value="${x.prix}">
+      <label>Catégorie (facultatif)</label><input id="mc" list="cats" value="${esc(x.cat||"")}">
       <div class="row" style="margin-top:14px"><span class="spacer"></span><button data-n>Annuler</button><button class="primary" data-y>Enregistrer</button></div>`,
       (el,close)=>{el.querySelector("[data-n]").onclick=close;el.querySelector("[data-y]").onclick=()=>{
         const nom=el.querySelector("#mn").value.trim(), prix=lirePrix(el.querySelector("#mp").value);
         if(!nom) return toast("Nom vide"); if(!(prix>=0)) return toast("Prix invalide");
-        close(); adminAction("modifierProduit",{k:x.k,nom,emoji:el.querySelector("#me").value,prix},"Article enregistré");};});});
+        close(); adminAction("modifierProduit",{k:x.k,nom,emoji:el.querySelector("#me").value,prix,cat:el.querySelector("#mc").value},"Article enregistré");};});});
   $("#fp").onsubmit=e=>{e.preventDefault();const nom=$("#pn").value.trim(), prix=lirePrix($("#pp").value);
     if(!nom) return toast("Donne un nom à l'article"); if(!(prix>=0)) return toast("Indique le prix");
-    adminAction("ajouterProduit",{nom,emoji:$("#pe").value,prix},nom+" ajouté");};
+    adminAction("ajouterProduit",{nom,emoji:$("#pe").value,prix,cat:$("#pc").value},nom+" ajouté");};
   $("#sem").onclick=()=>adminAction("reglagesEmail",{emails:$("#em").value,envoiAuto:$("#ea").checked,envoiMembres:$("#em2").checked},"Réglages e-mail enregistrés");
   $("#set").onclick=()=>{ const to=$("#et").value.trim(); if(!to){ toast("Indique une adresse"); return; }
     action(async()=>{ const d=await api("envoyerTest",{to:to}); toast("✉️ Test envoyé à "+d.envoyeA.join(", ")); }); };
