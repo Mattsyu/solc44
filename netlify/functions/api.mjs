@@ -155,6 +155,9 @@ function trouverProduit(data, k) {
   if (!p) throw new HttpError(404, "Article introuvable.");
   return p;
 }
+function catValide(v) {
+  return String(v || "").trim().slice(0, 30);
+}
 function emojiValide(v) {
   return String(v || "").trim().slice(0, 8);
 }
@@ -251,7 +254,7 @@ const OPS_ADMIN = {
   },
   ajouterProduit(d, b) {
     if (d.produits.length >= 30) throw new HttpError(400, "30 articles maximum.");
-    d.produits.push({ k: "p" + uid(), nom: nomValide(b.nom).slice(0, 30), emoji: emojiValide(b.emoji), prix: prixValide(b.prix), actif: true });
+    d.produits.push({ k: "p" + uid(), nom: nomValide(b.nom).slice(0, 30), emoji: emojiValide(b.emoji), prix: prixValide(b.prix), cat: catValide(b.cat), actif: true });
     syncPrix(d);
   },
   modifierProduit(d, b) {
@@ -259,6 +262,7 @@ const OPS_ADMIN = {
     p.nom = nomValide(b.nom).slice(0, 30);
     p.emoji = emojiValide(b.emoji);
     p.prix = prixValide(b.prix);
+    if (b.cat !== undefined) p.cat = catValide(b.cat);
     syncPrix(d);
   },
   basculerProduit(d, b) {
@@ -278,6 +282,11 @@ const OPS_ADMIN = {
     d.reglages.emails = emailsValides(b.emails);
     d.reglages.envoiAuto = !!b.envoiAuto;
     if (b.envoiMembres !== undefined) d.reglages.envoiMembres = !!b.envoiMembres;
+    if (b.iban !== undefined) {
+      const iban = String(b.iban || "").replace(/\s+/g, "").toUpperCase();
+      if (iban && !/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(iban)) throw new HttpError(400, "IBAN invalide.");
+      d.reglages.iban = iban;
+    }
   },
   emailMembre(d, b) {
     const m = trouverMembre(d, b.membreId);
