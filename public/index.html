@@ -184,7 +184,7 @@ function groupesProduits(){
     parCat[c].items.push(x); });
   return g;
 }
-const boutonProduit = x => `<button style="background:${x.couleur}" data-add="${x.k}">${esc(x.emoji||"")} + ${esc(x.nom)}<small>${euro(x.prix)}</small></button>`;
+const boutonProduit = x => `<button style="background:${x.couleur}" data-add="${x.k}">${esc(x.emoji||"")} ${esc(x.nom)}<small>${euro(x.prix)}</small></button>`;
 function boutonGroupe(gr,i){
   if(gr.items.length===1) return boutonProduit(gr.items[0]);
   const pmin=Math.min.apply(null,gr.items.map(x=>x.prix)), pmax=Math.max.apply(null,gr.items.map(x=>x.prix));
