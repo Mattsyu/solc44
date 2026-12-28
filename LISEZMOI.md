@@ -63,10 +63,9 @@ Dans Gestionnaire > Réglages > Articles : ajouter un article (emoji, nom, prix)
 Gestionnaire > Stocks et bénéfices (invisible pour les membres, et jamais envoyé à une tablette sans connexion gestionnaire).
 
 - **Friandises et boissons** : « Compter » une première fois, puis « + Achat » à chaque livraison. Le stock baisse à chaque consommation, et remonte si le membre annule.
-- **Café** : suivi en kilos. Le stock baisse seulement avec « Ouvrir un paquet ».
-- **Paquets de café** : pour chaque paquet, cafés bus entre son ouverture et celle du suivant, coût par café et bénéfice.
-- **Prix d'achat** : à l'unité (au kilo pour le café), modifiable à tout moment ; un changement ne modifie pas les ventes passées.
-- **Bénéfice** = ventes − prix d'achat des articles vendus − paquets de café ouverts, par mois ou depuis le début. Un article sans prix d'achat est signalé et n'est pas compté.
+- **Café** : suivi en kilos. « + Dépense paquet » enregistre le poids et le prix payé ; « Ouvrir un paquet » baisse seulement le stock.
+- **Prix d'achat** : à l'unité, modifiable à tout moment ; un changement ne modifie pas les ventes passées.
+- **Bénéfice** = ventes − prix d'achat des articles vendus − dépenses de café, par mois ou depuis le début, avec un graphique de ce qui rapporte et de ce qui coûte. Un article sans prix d'achat est signalé et n'est pas compté.
 
 Un stock vide ne bloque jamais une consommation.
 
