@@ -744,6 +744,22 @@ function resultatArticle(k,mk){
   } else if(prixAchatDe(k)!=null) cout=cs.reduce((s,c)=>s+prixAchatA(l,c.ts),0);
   return {n:cs.length, ventes:cs.reduce((s,c)=>s+c.prix,0), cout:cout, depuis:depuis};
 }
+// Paquets de café ouverts, du plus récent au plus ancien : cafés consommés entre l'ouverture d'un paquet et celle du suivant.
+function paquetsDe(k){
+  const l=mvts(k), ouv=l.filter(x=>x.type==="ouverture");
+  return ouv.map((o,i)=>{ const fin=i+1<ouv.length?ouv[i+1].ts:null, prix=prixAchatA(l,o.ts);
+    const cs=db.consos.filter(c=>c.type===k&&c.ts>=o.ts&&(fin===null||c.ts<fin));
+    return {ts:o.ts, fin:fin, qte:o.qte, n:cs.length, ventes:cs.reduce((s,c)=>s+c.prix,0), cout:prix===null?null:o.qte*prix}; }).reverse();
+}
+function panneauPaquets(){
+  const L=(db.produits||[]).filter(x=>auKilo(x.k)).reduce((t,x)=>t.concat(paquetsDe(x.k)),[]).slice(0,12);
+  const res=p=>{ const b=p.ventes-p.cout; return `<td class="num" style="font-weight:700;color:${b<0?"var(--danger)":"var(--ok)"}">${euro(b)}</td>`; };
+  return `<div class="panel" id="paquets"><h2>Paquets de café</h2>${L.length?`<div class="defile"><table><thead><tr><th>Ouvert le</th><th class="num">Poids</th><th class="num">Cafés bus</th><th class="num">Ventes</th><th class="num">Prix du paquet</th><th class="num">Coût par café</th><th class="num">Bénéfice</th></tr></thead><tbody>
+    ${L.map(p=>`<tr><td>${fmtDate(p.ts)}${p.fin===null?' <span class="pill pay">en cours</span>':""}</td><td class="num">${nb3(p.qte)} kg</td><td class="num">${p.n}</td><td class="num">${euro(p.ventes)}</td>
+      ${p.cout===null?'<td class="num">à saisir</td><td class="num">—</td><td class="num">—</td>':`<td class="num">${euro(p.cout)}</td><td class="num">${p.n?euroFin(Math.round(p.cout/p.n*1000)/1000):"—"}</td>${res(p)}`}</tr>`).join("")}</tbody></table></div>
+    <p class="hint">Chaque café est compté sur le dernier paquet ouvert. Pour le paquet en cours, le coût par café baisse et le bénéfice monte à chaque café.</p>`
+    :`<p class="hint">Appuie sur « Ouvrir un paquet » pour suivre les cafés bus et le bénéfice de chaque paquet.</p>`}</div>`;
+}
 let benefMois=monthKey(Date.now());
 const NOMS_MVT={achat:"Achat",inventaire:"Comptage",ouverture:"Paquet ouvert",prix:"Prix d'achat"};
 function admStocks(){
@@ -776,6 +792,7 @@ function admStocks(){
     ${res.length?`<div class="defile"><table><thead><tr><th>Article</th><th class="num">Vendus</th><th class="num">Ventes</th><th class="num">Coût d'achat</th><th class="num">Bénéfice</th></tr></thead><tbody>
       ${res.map(l=>`<tr><td>${esc(l.x.emoji||"")} ${esc(l.x.nom)}</td><td class="num">${l.r.n}</td><td class="num">${euro(l.r.ventes)}</td>${l.r.cout===null?'<td class="num">—</td><td class="num">—</td>':`<td class="num">${euro(l.r.cout)}</td><td class="num" style="font-weight:700;${signe(l.r.ventes-l.r.cout)}">${euro(l.r.ventes-l.r.cout)}</td>`}</tr>`).join("")}</tbody></table></div>`:`<p class="hint">Aucune vente sur cette période.</p>`}
     <p class="hint">Les ventes sont les consommations, même pas encore payées. Pour le café, le coût est celui des paquets ouverts pendant la période.${cafe?" Ses ventes sont comptées depuis le "+fmtDate(cafe.r.depuis)+", début du suivi.":""} Les ventes faites avant le premier prix d'achat saisi utilisent ce premier prix.</p></div>
+    ${panneauPaquets()}
     <div class="panel"><h2>Derniers mouvements de stock</h2>${hist.length?`<div class="defile"><table><tbody>${hist.map(x=>`<tr><td>${fmtDate(x.ts)}</td><td>${esc(nomProduit(x.k))}</td><td>${NOMS_MVT[x.type]||""}</td>
       <td class="num">${x.qte!=null?(x.type==="achat"?"+ ":x.type==="ouverture"?"− ":"= ")+qteTxt(x.qte,x.k):""}</td><td class="num">${x.prix!=null?euroFin(x.prix)+(auKilo(x.k)?" /kg":""):""}</td>
       <td class="num"><button class="small" data-delm="${x.id}">Supprimer</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="hint">Rien pour l'instant. Commence par « Compter » et « Prix d'achat » sur chaque article.</p>`}</div>`;
