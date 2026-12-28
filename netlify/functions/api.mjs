@@ -187,7 +187,7 @@ function prixValide(v) {
    calcule le stock (dernier comptage + achats - consommations ou paquets ouverts depuis). Annuler une consommation
    ou un mouvement remet donc le stock juste, sans autre traitement.
    { id, k: article, type, ts, qte?, prix? } ; type : "achat", "inventaire", "ouverture" (paquet de café) ou "prix".
-   Quantités en unités, ou en kilos pour le café ; prix d'achat à l'unité, ou au kilo pour le café. */
+   Quantités en unités, ou en kilos pour le café ; prix d'achat à l'unité, ou au kilo pour le café (le total payé y est ramené). */
 const AU_KILO = ["cafe"];
 function qteValide(v, k, min) {
   const n = Number(v), kilo = AU_KILO.includes(k);

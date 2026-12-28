@@ -63,6 +63,19 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
 th{font-size:13px;color:var(--muted);font-weight:600}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .defile{overflow-x:auto}
+/* Graphique des bénéfices : une barre par article, à droite du zéro ce qui rapporte, à gauche ce qui coûte */
+:root{--gain:#1a6fb5;--perte:#b42318}
+@media (prefers-color-scheme: dark){ :root{--gain:#3d8fd6;--perte:#ef6b5f} }
+.graph{margin:18px 0 22px}
+.graph h3{margin:0 0 6px;font-size:16px}
+.graph .cle{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-bottom:8px}
+.graph .cle i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px}
+.graph .barre{display:grid;grid-template-columns:minmax(96px,170px) 1fr 84px;gap:10px;align-items:center;min-height:36px;font-size:15px}
+@media (max-width:599px){ .graph .barre{grid-template-columns:104px 1fr 72px} }
+.graph .barre b{text-align:right;font-variant-numeric:tabular-nums}
+.graph .piste{position:relative;height:36px}
+.graph .piste i{position:absolute;top:8px;height:20px;min-width:2px}
+.graph .piste u{position:absolute;top:0;bottom:0;width:1px;background:var(--muted)}
 /* Sur téléphone, les boutons de chaque article passent sous ses chiffres */
 @media (max-width:599px){
   .stocks tr{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;align-items:center;border-bottom:1px solid var(--line)}
@@ -730,26 +743,39 @@ function prixAchatA(l,ts){
   return (avant.length?avant[avant.length-1]:p[0]).prix;
 }
 const prixAchatDe = k => prixAchatA(mvts(k),Date.now());
+// Dépenses de café saisies (chaque achat : poids × prix au kilo). Ouvrir un paquet ne touche que le stock, jamais les dépenses.
+const depensesCafe = l => l.filter(x=>x.type==="achat");
 // Résultat d'un article sur une période ("" = depuis le début). cout vaut null si on ne peut pas le calculer.
 function resultatArticle(k,mk){
   const l=mvts(k), dans=x=>!mk||monthKey(x.ts)===mk;
   let cs=db.consos.filter(c=>c.type===k&&dans(c)), cout=null, depuis=null;
   if(auKilo(k)){
-    // Le coût du café est celui des paquets ouverts : on ne compte donc ses ventes que depuis le début du suivi.
-    const debut=l.find(x=>x.type!=="prix");
-    if(debut&&prixAchatDe(k)!=null&&(!mk||monthKey(debut.ts)<=mk)){
-      if(cs.some(c=>c.ts<debut.ts)){ depuis=debut.ts; cs=cs.filter(c=>c.ts>=debut.ts); }
-      cout=l.filter(x=>x.type==="ouverture"&&dans(x)).reduce((s,x)=>s+x.qte*prixAchatA(l,x.ts),0);
+    // Cafés consommés moins dépenses de café, à partir du mois de la première dépense (avant, le coût est inconnu).
+    const dep=depensesCafe(l), debut=dep.length?monthKey(dep[0].ts):null;
+    if(debut&&(!mk||debut<=mk)){
+      if(cs.some(c=>monthKey(c.ts)<debut)){ depuis=debut; cs=cs.filter(c=>monthKey(c.ts)>=debut); }
+      cout=dep.filter(dans).reduce((s,x)=>s+x.qte*x.prix,0);
     }
   } else if(prixAchatDe(k)!=null) cout=cs.reduce((s,c)=>s+prixAchatA(l,c.ts),0);
   return {n:cs.length, ventes:cs.reduce((s,c)=>s+c.prix,0), cout:cout, depuis:depuis};
+}
+// res : [{x: article, r: résultat}] ; seuls les articles au coût connu sont tracés, du plus rentable au moins rentable.
+function graphBenefices(res,titre){
+  const L=res.map(l=>({x:l.x,r:l.r,b:Math.round((l.r.ventes-l.r.cout)*100)/100})).sort((a,b)=>b.b-a.b);
+  if(!L.length) return "";
+  const max=Math.max.apply(null,L.map(l=>l.b).concat(0)), min=Math.min.apply(null,L.map(l=>l.b).concat(0)), etendue=(max-min)||1, zero=-min/etendue*100;
+  return `<div class="graph" id="graph"><h3>Ce qui rapporte et ce qui coûte, ${titre}</h3>
+    <div class="cle"><span><i style="background:var(--gain)"></i>Rapporte</span><span><i style="background:var(--perte)"></i>Coûte plus que ça ne rapporte</span></div>
+    ${L.map(l=>{ const w=Math.abs(l.b)/etendue*100, gain=l.b>0;
+      return `<div class="barre" title="${esc(l.x.nom)} : ${euro(l.r.ventes)} de ventes, ${euro(l.r.cout)} de coût"><span>${esc(l.x.emoji||"")} ${esc(l.x.nom)}</span>
+        <span class="piste">${l.b?`<i style="left:${gain?zero:zero-w}%;width:${w}%;background:var(--${gain?"gain":"perte"});border-radius:${gain?"0 4px 4px 0":"4px 0 0 4px"}"></i>`:""}<u style="left:${zero}%"></u></span><b>${l.b>0?"+ ":""}${euro(l.b)}</b></div>`; }).join("")}</div>`;
 }
 let benefMois=monthKey(Date.now());
 const NOMS_MVT={achat:"Achat",inventaire:"Comptage",ouverture:"Paquet ouvert",prix:"Prix d'achat"};
 function admStocks(){
   if(!db.mouvements){ adminOk=false; jeton=null; toast("Session expirée, reconnectez-vous."); return render(); }
   const arts=(db.produits||[]).map(x=>P[x.k]).filter(x=>x.actif||stockDe(x.k)>0);
-  const ligne=x=>{ const s=stockDe(x.k), a=prixAchatDe(x.k), kilo=auKilo(x.k);
+  const ligne=x=>{ const kilo=auKilo(x.k), s=stockDe(x.k), dep=kilo?depensesCafe(mvts(x.k)).pop():null, a=kilo?(dep?dep.prix:null):prixAchatDe(x.k);
     const coul=s===null?"var(--muted)":s<=0?"var(--danger)":s<=(kilo?STOCK_BAS.kilo:STOCK_BAS.unite)?"var(--warn)":"var(--ok)";
     return `<tr data-ligne="${x.k}"><td>${esc(x.emoji||"")} <b>${esc(x.nom)}</b></td>
       <td class="num" data-stock style="font-weight:700;color:${coul}">${s===null?"à compter":qteTxt(s,x.k)}${s<0?'<br><span class="hint">à recompter</span>':""}</td>
@@ -757,7 +783,7 @@ function admStocks(){
       <td class="num">${euro(x.prix)}${kilo?" /tasse":""}</td>
       <td class="num"><div class="row" style="justify-content:flex-end">
         ${kilo?`<button class="small primary" data-ouv="${x.k}">Ouvrir un paquet</button>`:""}
-        <button class="small ok" data-ach="${x.k}">+ Achat</button><button class="small" data-inv="${x.k}">Compter</button><button class="small" data-pa="${x.k}">Prix d'achat</button></div></td></tr>`; };
+        <button class="small ok" data-ach="${x.k}">${kilo?"+ Dépense paquet":"+ Achat"}</button><button class="small" data-inv="${x.k}">Compter</button>${kilo?"":`<button class="small" data-pa="${x.k}">Prix d'achat</button>`}</div></td></tr>`; };
   const mois=moisDisponibles(); if(benefMois&&mois.indexOf(benefMois)<0) benefMois=mois[0];
   const res=(db.produits||[]).map(x=>({x:P[x.k],r:resultatArticle(x.k,benefMois)})).filter(l=>l.r.n||l.r.cout);
   const ok=res.filter(l=>l.r.cout!==null), manque=res.filter(l=>l.r.cout===null), cafe=res.find(l=>l.r.depuis);
@@ -766,19 +792,20 @@ function admStocks(){
   const hist=db.mouvements.slice().sort((a,b)=>b.ts-a.ts).slice(0,15);
   $("#adm").innerHTML=`<div class="panel"><h2>Stocks</h2>
     <div class="defile stocks"><table><thead><tr><th>Article</th><th class="num">Stock</th><th class="num">Prix d'achat</th><th class="num">Prix de vente</th><th></th></tr></thead><tbody>${arts.map(ligne).join("")}</tbody></table></div>
-    <p class="hint">Les friandises et boissons baissent toutes seules à chaque consommation. Le café baisse seulement quand tu appuies sur « Ouvrir un paquet ». « Compter » remplace le stock par ce que tu as réellement compté.</p></div>
+    <p class="hint">Les friandises et boissons baissent toutes seules à chaque consommation. Pour le café, « + Dépense paquet » enregistre ce que tu as payé et ajoute le poids au stock ; « Ouvrir un paquet » retire son poids du stock. « Compter » remplace le stock par ce que tu as réellement compté.</p></div>
     <div class="panel"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Bénéfices</h2><span class="spacer"></span>
       <select id="bm" style="width:auto">${mois.map(k=>`<option value="${k}" ${k===benefMois?"selected":""}>${monthLabel(k)}</option>`).join("")}<option value="" ${benefMois?"":"selected"}>Depuis le début</option></select></div>
     <div class="stats"><div class="stat"><div class="v">${euro(T.v)}</div><div class="l">Ventes</div></div>
       <div class="stat"><div class="v">${euro(T.c)}</div><div class="l">Coût d'achat</div></div>
       <div class="stat"><div class="v" id="benef" style="${signe(T.v-T.c)}">${euro(T.v-T.c)}</div><div class="l">Bénéfice</div></div></div>
-    ${manque.length?`<p style="color:var(--warn)">⚠️ Pas compté dans ces totaux, faute de prix d'achat${manque.some(l=>auKilo(l.x.k))?" ou de suivi du café":""} : ${manque.map(l=>esc(l.x.nom)).join(", ")}.</p>`:""}
+    ${manque.length?`<p style="color:var(--warn)">⚠️ Pas compté dans ces totaux, faute de prix d'achat${manque.some(l=>auKilo(l.x.k))?" ou de dépense de café":""} : ${manque.map(l=>esc(l.x.nom)).join(", ")}.</p>`:""}
+    ${graphBenefices(ok,benefMois?monthLabel(benefMois):"depuis le début")}
     ${res.length?`<div class="defile"><table><thead><tr><th>Article</th><th class="num">Vendus</th><th class="num">Ventes</th><th class="num">Coût d'achat</th><th class="num">Bénéfice</th></tr></thead><tbody>
       ${res.map(l=>`<tr><td>${esc(l.x.emoji||"")} ${esc(l.x.nom)}</td><td class="num">${l.r.n}</td><td class="num">${euro(l.r.ventes)}</td>${l.r.cout===null?'<td class="num">—</td><td class="num">—</td>':`<td class="num">${euro(l.r.cout)}</td><td class="num" style="font-weight:700;${signe(l.r.ventes-l.r.cout)}">${euro(l.r.ventes-l.r.cout)}</td>`}</tr>`).join("")}</tbody></table></div>`:`<p class="hint">Aucune vente sur cette période.</p>`}
-    <p class="hint">Les ventes sont les consommations, même pas encore payées. Pour le café, le coût est celui des paquets ouverts pendant la période.${cafe?" Ses ventes sont comptées depuis le "+fmtDate(cafe.r.depuis)+", début du suivi.":""} Les ventes faites avant le premier prix d'achat saisi utilisent ce premier prix.</p></div>
+    <p class="hint">Les ventes sont les consommations, même pas encore payées. Pour le café, le coût est la somme des dépenses de café saisies sur la période : un mois avec un gros achat peut être négatif, puis les suivants remontent.${cafe?" Ses ventes sont comptées à partir de "+monthLabel(cafe.r.depuis)+", mois de la première dépense saisie.":""} Les ventes faites avant le premier prix d'achat saisi utilisent ce premier prix.</p></div>
     <div class="panel"><h2>Derniers mouvements de stock</h2>${hist.length?`<div class="defile"><table><tbody>${hist.map(x=>`<tr><td>${fmtDate(x.ts)}</td><td>${esc(nomProduit(x.k))}</td><td>${NOMS_MVT[x.type]||""}</td>
       <td class="num">${x.qte!=null?(x.type==="achat"?"+ ":x.type==="ouverture"?"− ":"= ")+qteTxt(x.qte,x.k):""}</td><td class="num">${x.prix!=null?euroFin(x.prix)+(auKilo(x.k)?" /kg":""):""}</td>
-      <td class="num"><button class="small" data-delm="${x.id}">Supprimer</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="hint">Rien pour l'instant. Commence par « Compter » et « Prix d'achat » sur chaque article.</p>`}</div>`;
+      <td class="num"><button class="small" data-delm="${x.id}">Supprimer</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="hint">Rien pour l'instant. Commence par « Compter » et « Prix d'achat » sur chaque article, et « + Dépense paquet » pour le café.</p>`}</div>`;
   const A=$("#adm"), lire=el=>el.value.trim()===""?NaN:parseFloat(el.value.replace(",","."));
   const surClic=(attr,fn)=>A.querySelectorAll("["+attr+"]").forEach(b=>b.onclick=()=>fn(b.getAttribute(attr)));
   const bonneQte=(q,k,min)=>q>=0&&(!min||q>0)&&(auKilo(k)||q%1===0);
@@ -789,7 +816,11 @@ function admStocks(){
       el.querySelector("[data-y]").onclick=()=>{ const v=valider(el); if(typeof v==="string") return toast(v); close(); adminAction(v[0],v[1],v[2]); }; });
   $("#bm").onchange=e=>{ benefMois=e.target.value; admStocks(); };
   surClic("data-ach",k=>{ const x=P[k], kilo=auKilo(k), a=prixAchatDe(k);
-    saisie("Achat : "+esc(x.nom),champ("sq",kilo?"Quantité achetée (kg)":"Quantité achetée","",kilo?"0.001":"1")+champ("sp",kilo?"Prix d'achat au kilo (€)":"Prix d'achat à l'unité (€)",a===null?"":a,"any")+champ("st","Ou prix payé au total (€)","","any"),"Ajouter au stock",
+    if(kilo) return saisie("Dépense paquet : "+esc(x.nom),champ("sq","Poids acheté (kg)","","0.001")+champ("st","Prix payé (€)","","any"),"Enregistrer la dépense",
+      el=>{ const q=lire(el.querySelector("#sq")), t=lire(el.querySelector("#st"));
+        if(!bonneQte(q,k,true)) return "Poids invalide"; if(!(t>=0)) return "Indique le prix payé";
+        return ["stockAchat",{k:k,qte:q,prix:t/q},"Dépense enregistrée : "+x.nom]; });
+    saisie("Achat : "+esc(x.nom),champ("sq","Quantité achetée","","1")+champ("sp","Prix d'achat à l'unité (€)",a===null?"":a,"any")+champ("st","Ou prix payé au total (€)","","any"),"Ajouter au stock",
       el=>{ const q=lire(el.querySelector("#sq")), p=lire(el.querySelector("#sp"));
         if(!bonneQte(q,k,true)) return "Quantité invalide"; if(!(p>=0)) return "Indique le prix d'achat";
         return ["stockAchat",{k:k,qte:q,prix:p},"Achat enregistré : "+x.nom]; },
@@ -802,7 +833,7 @@ function admStocks(){
     saisie("Compter : "+esc(x.nom),(s===null?"":`<p class="hint">Stock calculé : ${qteTxt(s,k)}</p>`)+champ("sq",auKilo(k)?"Paquets non ouverts, en kilos":"Quantité réellement en stock","",auKilo(k)?"0.001":"1"),"Enregistrer",
       el=>{ const q=lire(el.querySelector("#sq")); return bonneQte(q,k,false)?["stockInventaire",{k:k,qte:q},"Stock compté : "+x.nom]:"Quantité invalide"; }); });
   surClic("data-pa",k=>{ const x=P[k], a=prixAchatDe(k);
-    saisie("Prix d'achat : "+esc(x.nom),`<p class="hint">Prix de vente : ${euro(x.prix)}. Le nouveau prix d'achat s'applique aux ventes à venir.</p>`+champ("sp",auKilo(k)?"Prix d'achat au kilo (€)":"Prix d'achat à l'unité (€)",a===null?"":a,"any"),"Enregistrer",
+    saisie("Prix d'achat : "+esc(x.nom),`<p class="hint">Prix de vente : ${euro(x.prix)}. Le nouveau prix d'achat s'applique aux ventes à venir.</p>`+champ("sp","Prix d'achat à l'unité (€)",a===null?"":a,"any"),"Enregistrer",
       el=>{ const p=lire(el.querySelector("#sp")); return p>=0?["prixAchat",{k:k,prix:p},"Prix d'achat enregistré : "+x.nom]:"Prix invalide"; }); });
   surClic("data-ouv",k=>{ const x=P[k], s=stockDe(k), d=mvts(k).filter(m=>m.type==="ouverture").pop();
     saisie("Ouvrir un paquet : "+esc(x.nom),`<p class="hint">${s===null?"Stock pas encore compté.":"En stock : "+qteTxt(s,k)+"."} Le poids du paquet sera retiré du stock.</p>`+champ("sq","Poids du paquet (kg)",d?d.qte:1,"0.001"),"Valider l'ouverture",
