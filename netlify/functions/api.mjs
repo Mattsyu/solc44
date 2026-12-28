@@ -52,6 +52,7 @@ function donneesInitiales() {
     consos: [],
     paiements: [],
     signalements: [], // paiements déclarés par les membres, en attente de confirmation
+    mouvements: [], // stocks et prix d'achat, réservés au gestionnaire (voir plus bas)
   };
 }
 
@@ -135,9 +136,14 @@ async function modifier(s, fn) {
   throw new HttpError(409, "Trop de modifications simultanées, réessayez.");
 }
 
-// Les adresses e-mail ne sont envoyées qu'au gestionnaire connecté (route emailsMembres).
-function publique(data) {
+// Les adresses e-mail ne sont envoyées qu'au gestionnaire connecté (route emailsMembres),
+// de même que les stocks et prix d'achat (voir pourGestionnaire).
+function publique({ mouvements, ...data }) {
   return { ...data, membres: data.membres.map(({ email, ...m }) => ({ ...m, aEmail: !!email })) };
+}
+
+function pourGestionnaire(data) {
+  return { ...publique(data), mouvements: data.mouvements };
 }
 
 function trouverMembre(data, id) {
@@ -176,16 +182,42 @@ function prixValide(v) {
   return r2(n);
 }
 
+/* ----- Stocks et prix d'achat -----
+   Rien n'est décompté dans un compteur : on garde seulement les mouvements saisis par le gestionnaire, et la page
+   calcule le stock (dernier comptage + achats - consommations ou paquets ouverts depuis). Annuler une consommation
+   ou un mouvement remet donc le stock juste, sans autre traitement.
+   { id, k: article, type, ts, qte?, prix? } ; type : "achat", "inventaire", "ouverture" (paquet de café) ou "prix".
+   Quantités en unités, ou en kilos pour le café ; prix d'achat à l'unité, ou au kilo pour le café. */
+const AU_KILO = ["cafe"];
+function qteValide(v, k, min) {
+  const n = Number(v), kilo = AU_KILO.includes(k);
+  if (v === "" || v == null || !Number.isFinite(n) || n < 0 || (min && n === 0) || n > 10000) throw new HttpError(400, "Quantité invalide.");
+  if (!kilo && !Number.isInteger(n)) throw new HttpError(400, "La quantité doit être un nombre entier.");
+  const q = Math.round(n * 1000) / 1000;
+  if (min && q === 0) throw new HttpError(400, "Quantité invalide.");
+  return q;
+}
+function prixAchatValide(v) {
+  const n = Number(v);
+  if (v === "" || v == null || !Number.isFinite(n) || n < 0 || n > 1000) throw new HttpError(400, "Prix d'achat invalide.");
+  return Math.round(n * 10000) / 10000; // 4 décimales : un lot de 24 à 10 € donne 0,4167 € pièce
+}
+function ajouterMouvement(d, type, k, champs) {
+  trouverProduit(d, k);
+  d.mouvements.push({ id: uid(), k, type, ...champs, ts: Date.now() });
+}
+
 // Parties des données touchées par chaque opération du gestionnaire (pour « Annuler la dernière action »).
 const CLES_OP = {
   paiement: ["paiements"], confirmerSignalement: ["paiements", "signalements"], refuserSignalement: ["signalements"],
   annulerPaiement: ["paiements"], ajouterMembre: ["membres"], renommer: ["membres"], basculerGestionnaire: ["membres"],
   basculerActif: ["membres"], emailMembre: ["membres"], prix: ["produits", "prix"], ajouterProduit: ["produits", "prix"], modifierProduit: ["produits", "prix"],
   basculerProduit: ["produits", "prix"], deplacerProduit: ["produits", "prix"], reglagesEmail: ["reglages"],
-  restaurer: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages"],
-  restaurerSauvegarde: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages"],
+  stockAchat: ["mouvements"], stockInventaire: ["mouvements"], stockOuverture: ["mouvements"], prixAchat: ["mouvements"], supprimerMouvement: ["mouvements"],
+  restaurer: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages", "mouvements"],
+  restaurerSauvegarde: ["membres", "consos", "paiements", "signalements", "produits", "prix", "reglages", "mouvements"],
 };
-const LISTES_AVEC_ID = ["membres", "paiements", "signalements", "consos"];
+const LISTES_AVEC_ID = ["membres", "paiements", "signalements", "consos", "mouvements"];
 const copie = (x) => JSON.parse(JSON.stringify(x === undefined ? null : x));
 const RESTAURATIONS = ["restaurer", "restaurerSauvegarde"];
 
@@ -275,6 +307,23 @@ const OPS_ADMIN = {
     if (i < 0 || j < 0 || j >= d.produits.length) return;
     [d.produits[i], d.produits[j]] = [d.produits[j], d.produits[i]];
   },
+  stockAchat(d, b) {
+    ajouterMouvement(d, "achat", b.k, { qte: qteValide(b.qte, b.k, true), prix: prixAchatValide(b.prix) });
+  },
+  stockInventaire(d, b) {
+    ajouterMouvement(d, "inventaire", b.k, { qte: qteValide(b.qte, b.k, false) });
+  },
+  stockOuverture(d, b) {
+    if (!AU_KILO.includes(b.k)) throw new HttpError(400, "Cet article n'est pas suivi au kilo.");
+    ajouterMouvement(d, "ouverture", b.k, { qte: qteValide(b.qte, b.k, true) });
+  },
+  prixAchat(d, b) {
+    ajouterMouvement(d, "prix", b.k, { prix: prixAchatValide(b.prix) });
+  },
+  supprimerMouvement(d, b) {
+    if (!d.mouvements.some((x) => x.id === b.mouvementId)) throw new HttpError(404, "Mouvement introuvable.");
+    d.mouvements = d.mouvements.filter((x) => x.id !== b.mouvementId);
+  },
   restaurerSauvegarde(d, b) {
     OPS_ADMIN.restaurer(d, b);
   },
@@ -306,6 +355,7 @@ const OPS_ADMIN = {
     d.signalements = Array.isArray(x.signalements) ? x.signalements : [];
     if (Array.isArray(x.produits)) d.produits = x.produits; else delete d.produits;
     if (x.reglages) d.reglages = x.reglages;
+    if (Array.isArray(x.mouvements)) d.mouvements = x.mouvements; // une sauvegarde d'avant les stocks garde ceux en place
     migrer(d);
   },
 };
@@ -338,7 +388,8 @@ export default async (req) => {
     // État complet (lecture libre sur la tablette).
     if (route === "etat" && req.method === "GET") {
       const { data } = await lireDonnees(s);
-      return json(publique(data));
+      const j = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+      return json(j && jetonValide(j, await lireAuth(s)) ? pourGestionnaire(data) : publique(data));
     }
 
     // Un membre ajoute un café, une eau ou un soft. Prix et heure fixés par le serveur.
@@ -501,7 +552,7 @@ export default async (req) => {
         } else delete d.derniereAction;
       });
       if (trace) await s.setJSON("annuler", { ...trace, ts: data.derniereAction.ts });
-      return json({ etat: publique(data) });
+      return json({ etat: pourGestionnaire(data) });
     }
 
     if (route === "annulerDerniere" && req.method === "POST") {
@@ -513,7 +564,7 @@ export default async (req) => {
         delete d.derniereAction;
       });
       await s.delete("annuler");
-      return json({ etat: publique(data) });
+      return json({ etat: pourGestionnaire(data) });
     }
 
     // Sauvegardes automatiques (une par semaine, les 8 dernières sont gardées).
