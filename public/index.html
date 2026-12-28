@@ -62,6 +62,14 @@ table{width:100%;border-collapse:collapse;font-size:15px}
 th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
 th{font-size:13px;color:var(--muted);font-weight:600}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.defile{overflow-x:auto}
+/* Sur téléphone, les boutons de chaque article passent sous ses chiffres */
+@media (max-width:599px){
+  .stocks tr{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;align-items:center;border-bottom:1px solid var(--line)}
+  .stocks th,.stocks td{border-bottom:0;padding:8px 4px}
+  .stocks td:last-child{grid-column:1/-1;padding-top:0}
+  .stocks th:last-child{display:none}
+}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .spacer{flex:1}
 .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
@@ -321,9 +329,9 @@ function render(){
   const h=location.hash.slice(1);
   const nb=(db.signalements||[]).length;
   $("#btnAdmin").innerHTML = "Gestionnaire"+(nb?`<span class="badge" title="Paiements signalés à confirmer">${nb}</span>`:"");
-  if (h.startsWith("m/")) return renderMembre(h.slice(2));
+  if (h.startsWith("m/")) { adminOk=false; jeton=null; delete db.mouvements; return renderMembre(h.slice(2)); }
   if (h==="admin") return adminOk ? renderAdmin() : renderLogin();
-  adminOk=false; jeton=null;
+  adminOk=false; jeton=null; delete db.mouvements;
   renderHome();
 }
 
@@ -526,7 +534,7 @@ function renderLogin(){
 
 /* ---------- Espace gestionnaire ---------- */
 function renderAdmin(){
-  const tabs=[["soldes","Paiements"],["mois","Récap mensuel"],["membres","Membres"],["reglages","Réglages"]];
+  const tabs=[["soldes","Paiements"],["mois","Récap mensuel"],["stocks","Stocks et bénéfices"],["membres","Membres"],["reglages","Réglages"]];
   app.innerHTML=`<div class="tabs no-print">${tabs.map(([k,l])=>`<button data-t="${k}" class="${adminTab===k?"active":""}">${l}</button>`).join("")}
     <span class="spacer"></span><button class="small" id="logout">Se déconnecter</button></div>
     ${db.derniereAction?`<div class="panel no-print row" style="padding:10px 16px"><span>Dernière action : <b>${esc(db.derniereAction.libelle)}</b> <span class="hint">(${fmtDate(db.derniereAction.ts)})</span></span><span class="spacer"></span><button class="small" id="undoAdm">↩ Annuler la dernière action</button></div>`:""}
@@ -548,7 +556,7 @@ function renderAdmin(){
   });
   app.querySelectorAll("[data-refus]").forEach(b=>b.onclick=()=>confirmBox("Refuser ce signalement ? Le membre devra le refaire s'il a bien payé.",
     ()=>adminAction("refuserSignalement",{signalementId:b.dataset.refus},"Signalement refusé")));
-  ({soldes:admSoldes,mois:admMois,membres:admMembres,reglages:admReglages})[adminTab]();
+  ({soldes:admSoldes,mois:admMois,stocks:admStocks,membres:admMembres,reglages:admReglages})[adminTab]();
 }
 function notifSignalements(){
   const L=(db.signalements||[]).slice().sort((a,b)=>a.ts-b.ts);
@@ -696,6 +704,110 @@ function admMembres(){
   A.querySelectorAll("[data-gest]").forEach(b=>b.onclick=()=>adminAction("basculerGestionnaire",{membreId:b.dataset.gest}));
   A.querySelectorAll("[data-act]").forEach(b=>b.onclick=()=>{const m=membre(b.dataset.act);
     if(m.actif) confirmBox(`Désactiver ${esc(m.nom)} ?`,()=>adminAction("basculerActif",{membreId:m.id})); else adminAction("basculerActif",{membreId:m.id});});
+}
+
+/* ---------- Stocks, prix d'achat et bénéfices (gestionnaire uniquement) ---------- */
+// Le café se suit en kilos et baisse à l'ouverture d'un paquet ; les autres articles, à l'unité, baissent à chaque consommation.
+const auKilo = k => k==="cafe";
+const STOCK_BAS={unite:5,kilo:1}; // en dessous ou à ce niveau, le stock s'affiche en orange
+const mvts = k => (db.mouvements||[]).filter(x=>x.k===k).sort((a,b)=>a.ts-b.ts);
+const nb3 = n => (Math.round(n*1000)/1000).toLocaleString("fr-FR",{maximumFractionDigits:3});
+const qteTxt = (n,k) => nb3(n)+(auKilo(k)?" kg":"");
+const euroFin = n => n.toLocaleString("fr-FR",{style:"currency",currency:"EUR",minimumFractionDigits:2,maximumFractionDigits:4});
+// Stock actuel, ou null tant que rien n'a été compté ni acheté.
+function stockDe(k){
+  const l=mvts(k), inv=l.filter(x=>x.type==="inventaire").pop(), base=inv||l.find(x=>x.type==="achat");
+  if(!base) return null;
+  let n=base.qte;
+  l.slice(l.indexOf(base)+1).forEach(x=>{ if(x.type==="achat") n+=x.qte; else if(x.type==="ouverture") n-=x.qte; });
+  if(!auKilo(k)) n-=db.consos.filter(c=>c.type===k&&c.ts>base.ts).length;
+  return Math.round(n*1000)/1000;
+}
+// Prix d'achat en vigueur à une date ; avant le premier prix saisi, on prend ce premier prix.
+function prixAchatA(l,ts){
+  const p=l.filter(x=>x.prix!=null); if(!p.length) return null;
+  const avant=p.filter(x=>x.ts<=ts);
+  return (avant.length?avant[avant.length-1]:p[0]).prix;
+}
+const prixAchatDe = k => prixAchatA(mvts(k),Date.now());
+// Résultat d'un article sur une période ("" = depuis le début). cout vaut null si on ne peut pas le calculer.
+function resultatArticle(k,mk){
+  const l=mvts(k), dans=x=>!mk||monthKey(x.ts)===mk;
+  let cs=db.consos.filter(c=>c.type===k&&dans(c)), cout=null, depuis=null;
+  if(auKilo(k)){
+    // Le coût du café est celui des paquets ouverts : on ne compte donc ses ventes que depuis le début du suivi.
+    const debut=l.find(x=>x.type!=="prix");
+    if(debut&&prixAchatDe(k)!=null&&(!mk||monthKey(debut.ts)<=mk)){
+      if(cs.some(c=>c.ts<debut.ts)){ depuis=debut.ts; cs=cs.filter(c=>c.ts>=debut.ts); }
+      cout=l.filter(x=>x.type==="ouverture"&&dans(x)).reduce((s,x)=>s+x.qte*prixAchatA(l,x.ts),0);
+    }
+  } else if(prixAchatDe(k)!=null) cout=cs.reduce((s,c)=>s+prixAchatA(l,c.ts),0);
+  return {n:cs.length, ventes:cs.reduce((s,c)=>s+c.prix,0), cout:cout, depuis:depuis};
+}
+let benefMois=monthKey(Date.now());
+const NOMS_MVT={achat:"Achat",inventaire:"Comptage",ouverture:"Paquet ouvert",prix:"Prix d'achat"};
+function admStocks(){
+  if(!db.mouvements){ adminOk=false; jeton=null; toast("Session expirée, reconnectez-vous."); return render(); }
+  const arts=(db.produits||[]).map(x=>P[x.k]).filter(x=>x.actif||stockDe(x.k)>0);
+  const ligne=x=>{ const s=stockDe(x.k), a=prixAchatDe(x.k), kilo=auKilo(x.k);
+    const coul=s===null?"var(--muted)":s<=0?"var(--danger)":s<=(kilo?STOCK_BAS.kilo:STOCK_BAS.unite)?"var(--warn)":"var(--ok)";
+    return `<tr data-ligne="${x.k}"><td>${esc(x.emoji||"")} <b>${esc(x.nom)}</b></td>
+      <td class="num" data-stock style="font-weight:700;color:${coul}">${s===null?"à compter":qteTxt(s,x.k)}${s<0?'<br><span class="hint">à recompter</span>':""}</td>
+      <td class="num">${a===null?'<span class="hint">à saisir</span>':euroFin(a)+(kilo?" /kg":"")}</td>
+      <td class="num">${euro(x.prix)}${kilo?" /tasse":""}</td>
+      <td class="num"><div class="row" style="justify-content:flex-end">
+        ${kilo?`<button class="small primary" data-ouv="${x.k}">Ouvrir un paquet</button>`:""}
+        <button class="small ok" data-ach="${x.k}">+ Achat</button><button class="small" data-inv="${x.k}">Compter</button><button class="small" data-pa="${x.k}">Prix d'achat</button></div></td></tr>`; };
+  const mois=moisDisponibles(); if(benefMois&&mois.indexOf(benefMois)<0) benefMois=mois[0];
+  const res=(db.produits||[]).map(x=>({x:P[x.k],r:resultatArticle(x.k,benefMois)})).filter(l=>l.r.n||l.r.cout);
+  const ok=res.filter(l=>l.r.cout!==null), manque=res.filter(l=>l.r.cout===null), cafe=res.find(l=>l.r.depuis);
+  const T=ok.reduce((t,l)=>({v:t.v+l.r.ventes,c:t.c+l.r.cout}),{v:0,c:0});
+  const signe=n=>`color:${n<0?"var(--danger)":"var(--ok)"}`;
+  const hist=db.mouvements.slice().sort((a,b)=>b.ts-a.ts).slice(0,15);
+  $("#adm").innerHTML=`<div class="panel"><h2>Stocks</h2>
+    <div class="defile stocks"><table><thead><tr><th>Article</th><th class="num">Stock</th><th class="num">Prix d'achat</th><th class="num">Prix de vente</th><th></th></tr></thead><tbody>${arts.map(ligne).join("")}</tbody></table></div>
+    <p class="hint">Les friandises et boissons baissent toutes seules à chaque consommation. Le café baisse seulement quand tu appuies sur « Ouvrir un paquet ». « Compter » remplace le stock par ce que tu as réellement compté.</p></div>
+    <div class="panel"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Bénéfices</h2><span class="spacer"></span>
+      <select id="bm" style="width:auto">${mois.map(k=>`<option value="${k}" ${k===benefMois?"selected":""}>${monthLabel(k)}</option>`).join("")}<option value="" ${benefMois?"":"selected"}>Depuis le début</option></select></div>
+    <div class="stats"><div class="stat"><div class="v">${euro(T.v)}</div><div class="l">Ventes</div></div>
+      <div class="stat"><div class="v">${euro(T.c)}</div><div class="l">Coût d'achat</div></div>
+      <div class="stat"><div class="v" id="benef" style="${signe(T.v-T.c)}">${euro(T.v-T.c)}</div><div class="l">Bénéfice</div></div></div>
+    ${manque.length?`<p style="color:var(--warn)">⚠️ Pas compté dans ces totaux, faute de prix d'achat${manque.some(l=>auKilo(l.x.k))?" ou de suivi du café":""} : ${manque.map(l=>esc(l.x.nom)).join(", ")}.</p>`:""}
+    ${res.length?`<div class="defile"><table><thead><tr><th>Article</th><th class="num">Vendus</th><th class="num">Ventes</th><th class="num">Coût d'achat</th><th class="num">Bénéfice</th></tr></thead><tbody>
+      ${res.map(l=>`<tr><td>${esc(l.x.emoji||"")} ${esc(l.x.nom)}</td><td class="num">${l.r.n}</td><td class="num">${euro(l.r.ventes)}</td>${l.r.cout===null?'<td class="num">—</td><td class="num">—</td>':`<td class="num">${euro(l.r.cout)}</td><td class="num" style="font-weight:700;${signe(l.r.ventes-l.r.cout)}">${euro(l.r.ventes-l.r.cout)}</td>`}</tr>`).join("")}</tbody></table></div>`:`<p class="hint">Aucune vente sur cette période.</p>`}
+    <p class="hint">Les ventes sont les consommations, même pas encore payées. Pour le café, le coût est celui des paquets ouverts pendant la période.${cafe?" Ses ventes sont comptées depuis le "+fmtDate(cafe.r.depuis)+", début du suivi.":""} Les ventes faites avant le premier prix d'achat saisi utilisent ce premier prix.</p></div>
+    <div class="panel"><h2>Derniers mouvements de stock</h2>${hist.length?`<div class="defile"><table><tbody>${hist.map(x=>`<tr><td>${fmtDate(x.ts)}</td><td>${esc(nomProduit(x.k))}</td><td>${NOMS_MVT[x.type]||""}</td>
+      <td class="num">${x.qte!=null?(x.type==="achat"?"+ ":x.type==="ouverture"?"− ":"= ")+qteTxt(x.qte,x.k):""}</td><td class="num">${x.prix!=null?euroFin(x.prix)+(auKilo(x.k)?" /kg":""):""}</td>
+      <td class="num"><button class="small" data-delm="${x.id}">Supprimer</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="hint">Rien pour l'instant. Commence par « Compter » et « Prix d'achat » sur chaque article.</p>`}</div>`;
+  const A=$("#adm"), lire=el=>el.value.trim()===""?NaN:parseFloat(el.value.replace(",","."));
+  const surClic=(attr,fn)=>A.querySelectorAll("["+attr+"]").forEach(b=>b.onclick=()=>fn(b.getAttribute(attr)));
+  const bonneQte=(q,k,min)=>q>=0&&(!min||q>0)&&(auKilo(k)||q%1===0);
+  const champ=(id,label,val,pas)=>`<label for="${id}">${label}</label><input id="${id}" type="number" min="0" step="${pas}" inputmode="decimal" value="${val}">`;
+  // Petite fenêtre de saisie ; valider(el) renvoie [opération, données, message] ou un texte d'erreur.
+  const saisie=(titre,corps,bouton,valider,pret)=>modal(`<h3>${titre}</h3>${corps}<div class="row" style="margin-top:14px"><span class="spacer"></span><button data-n>Annuler</button><button class="primary" data-y>${bouton}</button></div>`,
+    (el,close)=>{ el.querySelector("[data-n]").onclick=close; if(pret) pret(el);
+      el.querySelector("[data-y]").onclick=()=>{ const v=valider(el); if(typeof v==="string") return toast(v); close(); adminAction(v[0],v[1],v[2]); }; });
+  $("#bm").onchange=e=>{ benefMois=e.target.value; admStocks(); };
+  surClic("data-ach",k=>{ const x=P[k], kilo=auKilo(k), a=prixAchatDe(k);
+    saisie("Achat : "+esc(x.nom),champ("sq",kilo?"Quantité achetée (kg)":"Quantité achetée","",kilo?"0.001":"1")+champ("sp",kilo?"Prix d'achat au kilo (€)":"Prix d'achat à l'unité (€)",a===null?"":a,"any")+champ("st","Ou prix payé au total (€)","","any"),"Ajouter au stock",
+      el=>{ const q=lire(el.querySelector("#sq")), p=lire(el.querySelector("#sp"));
+        if(!bonneQte(q,k,true)) return "Quantité invalide"; if(!(p>=0)) return "Indique le prix d'achat";
+        return ["stockAchat",{k:k,qte:q,prix:p},"Achat enregistré : "+x.nom]; },
+      el=>{ const q=el.querySelector("#sq"), p=el.querySelector("#sp"), t=el.querySelector("#st"); let parTotal=false;
+        const maj=()=>{ const n=lire(q); if(!(n>0)) return;
+          if(parTotal){ const v=lire(t); if(v>=0) p.value=Math.round(v/n*10000)/10000; }
+          else { const v=lire(p); if(v>=0) t.value=Math.round(v*n*100)/100; } };
+        q.oninput=maj; p.oninput=()=>{ parTotal=false; maj(); }; t.oninput=()=>{ parTotal=true; maj(); }; }); });
+  surClic("data-inv",k=>{ const x=P[k], s=stockDe(k);
+    saisie("Compter : "+esc(x.nom),(s===null?"":`<p class="hint">Stock calculé : ${qteTxt(s,k)}</p>`)+champ("sq",auKilo(k)?"Paquets non ouverts, en kilos":"Quantité réellement en stock","",auKilo(k)?"0.001":"1"),"Enregistrer",
+      el=>{ const q=lire(el.querySelector("#sq")); return bonneQte(q,k,false)?["stockInventaire",{k:k,qte:q},"Stock compté : "+x.nom]:"Quantité invalide"; }); });
+  surClic("data-pa",k=>{ const x=P[k], a=prixAchatDe(k);
+    saisie("Prix d'achat : "+esc(x.nom),`<p class="hint">Prix de vente : ${euro(x.prix)}. Le nouveau prix d'achat s'applique aux ventes à venir.</p>`+champ("sp",auKilo(k)?"Prix d'achat au kilo (€)":"Prix d'achat à l'unité (€)",a===null?"":a,"any"),"Enregistrer",
+      el=>{ const p=lire(el.querySelector("#sp")); return p>=0?["prixAchat",{k:k,prix:p},"Prix d'achat enregistré : "+x.nom]:"Prix invalide"; }); });
+  surClic("data-ouv",k=>{ const x=P[k], s=stockDe(k), d=mvts(k).filter(m=>m.type==="ouverture").pop();
+    saisie("Ouvrir un paquet : "+esc(x.nom),`<p class="hint">${s===null?"Stock pas encore compté.":"En stock : "+qteTxt(s,k)+"."} Le poids du paquet sera retiré du stock.</p>`+champ("sq","Poids du paquet (kg)",d?d.qte:1,"0.001"),"Valider l'ouverture",
+      el=>{ const q=lire(el.querySelector("#sq")); return bonneQte(q,k,true)?["stockOuverture",{k:k,qte:q},"Paquet ouvert : "+x.nom]:"Poids invalide"; }); });
+  surClic("data-delm",id=>confirmBox("Supprimer ce mouvement ? Le stock et les bénéfices seront recalculés.",()=>adminAction("supprimerMouvement",{mouvementId:id},"Mouvement de stock supprimé")));
 }
 
 function admReglages(){

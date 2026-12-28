@@ -58,6 +58,17 @@ Sans installation, le bouton ⛶ en haut à droite passe aussi la page en plein 
 
 Dans Gestionnaire > Réglages > Articles : ajouter un article (emoji, nom, prix), le modifier, changer l'ordre des boutons ou le retirer. Un article retiré disparaît des boutons mais reste dans l'historique et les récapitulatifs.
 
+## Stocks, prix d'achat et bénéfices
+
+Gestionnaire > Stocks et bénéfices (invisible pour les membres, et jamais envoyé à une tablette sans connexion gestionnaire).
+
+- **Friandises et boissons** : « Compter » une première fois, puis « + Achat » à chaque livraison. Le stock baisse à chaque consommation, et remonte si le membre annule.
+- **Café** : suivi en kilos. Le stock baisse seulement avec « Ouvrir un paquet ».
+- **Prix d'achat** : à l'unité (au kilo pour le café), modifiable à tout moment ; un changement ne modifie pas les ventes passées.
+- **Bénéfice** = ventes − prix d'achat des articles vendus − paquets de café ouverts, par mois ou depuis le début. Un article sans prix d'achat est signalé et n'est pas compté.
+
+Un stock vide ne bloque jamais une consommation.
+
 ## Envoi du récapitulatif par e-mail
 
 ### Solution conseillée : un compte Gmail dédié à la popotte

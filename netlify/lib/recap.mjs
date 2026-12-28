@@ -36,6 +36,7 @@ function carteDecembre2026(data) {
 // Complète les anciennes données (avant la liste de produits modifiable).
 export function migrer(data) {
   data.signalements ||= [];
+  data.mouvements ||= []; // stocks et prix d'achat (réservé au gestionnaire)
   data.reglages ||= { emails: [], envoiAuto: true };
   if (data.reglages.envoiMembres === undefined) data.reglages.envoiMembres = true;
   if (!Array.isArray(data.produits)) {
